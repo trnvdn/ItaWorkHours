@@ -2,9 +2,17 @@
 
 Локальний журнал роботи й задач на ASP.NET Core 10, React з TypeScript та SQLite через Entity Framework Core. Версія для Windows відкриває React у вікні WinForms через WebView2 і запускає той самий ASP.NET-бекенд у процесі застосунку.
 
-## Застосунок для Windows
+## Встановлення на Windows x64
 
-Запустіть `dist/desktop/ITA WorkHours.exe` подвійним кліком. Збірка для Windows x64 містить .NET і вбудований інтерфейс. Для запуску потрібен [Microsoft Edge WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution).
+1. Відкрийте [GitHub Releases](https://github.com/trnvdn/ItaWorkHours/releases/latest) і завантажте архів `ITA-WorkHours-…-win-x64.zip` з розділу **Assets**.
+2. Розпакуйте архів у свою папку. Якщо на комп’ютері немає WebView2, встановіть **Evergreen Bootstrapper** зі [сторінки завантаження Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/#download-section).
+3. Запустіть `ITA WorkHours.exe` подвійним кліком. Збірка вже містить .NET та інтерфейс. Для запуску достатньо розпакованого EXE та WebView2.
+
+Під час першого запуску реліз створює порожню базу в `%LOCALAPPDATA%\ITA WorkHours\workhours.sqlite` для поточного користувача Windows. Для оновлення закрийте застосунок і замініть EXE з нового архіву. Записи й налаштування зберігаються в цій базі.
+
+Для пошуку задач в ITA створіть файл `.env` у `%LOCALAPPDATA%\ITA WorkHours` і заповніть `ITA_LOGIN` та `ITA_PASSWORD` за зразком [.env.example](.env.example). Інші функції доступні одразу після запуску.
+
+## Збірка EXE з коду
 
 EXE всередині папки проєкту відкриває наявну базу `server/data/workhours.sqlite` і читає кореневий `.env`. Окремо скопійований EXE використовує `%LOCALAPPDATA%\ITA WorkHours\workhours.sqlite` і `.env` у цій самій папці. Щоб зібрати EXE з кореня проєкту, виконайте:
 
@@ -14,7 +22,7 @@ npm --prefix client run build
 dotnet publish desktop/ItaWorkHours.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o dist/desktop
 ```
 
-## Запуск на Windows
+## Запуск вебверсії з коду
 
 Встановіть .NET SDK 10, Node.js і npm. У PowerShell з кореня проєкту виконайте:
 
@@ -44,7 +52,7 @@ dotnet publish desktop/ItaWorkHours.Desktop.csproj -c Release -r win-x64 --self-
 
 ## Пошук задачі в ITA
 
-Заповніть `ITA_LOGIN` та `ITA_PASSWORD` у файлі `.env` поруч із цим README. Якщо файла немає, скопіюйте `.env.example` у `.env`. Значення можна взяти в одинарні або подвійні лапки. Пароль може містити `=` та `#`. Сервер перечитує файл при кожному пошуку й повторно входить після зміни облікових даних. Для роботи пошуку потрібен доступ до `m2.it.ua`.
+Заповніть `ITA_LOGIN` та `ITA_PASSWORD` у файлі `.env` за зразком [.env.example](.env.example). Для завантаженого релізу файл має бути в `%LOCALAPPDATA%\ITA WorkHours`. Для запуску з коду він лежить поруч із цим README. Значення можна взяти в одинарні або подвійні лапки. Пароль може містити `=` та `#`. Сервер перечитує файл при кожному пошуку й повторно входить після зміни облікових даних. Для роботи пошуку потрібен доступ до `m2.it.ua`.
 
 У формі задачі вставте числовий код, `PLD-номер` або посилання з порталу підтримки в поле **Код ITA** та натисніть **Знайти в ITA**. Застосунок підставить числовий код і заповнить порожні поля назви, опису та посилання. Запис зберігається в локальному журналі задач після натискання **Зберегти запис**.
 
