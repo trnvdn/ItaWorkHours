@@ -1,0 +1,7 @@
+/* Hallmark · shape: app screen · genre: editorial · theme: Almanac (deal 1/3) · redesign: full
+ * nav: entity rail and command bar · signature: ruled time ledger · states: loading, empty, filter, error, full
+ * axes: mid/grotesk-sans/chromatic-magenta · posture: restrained · v2.0.0 */
+/* Hallmark · pre-emit critique: weakest: density of the old frame; raised the ledger and moved figures into its heading. */
+/* Hallmark · finish review: two findings resolved; mobile records restack and loading shows the ledger outline. */
+@import url("./tokens.css");
+@import url("./base.css");

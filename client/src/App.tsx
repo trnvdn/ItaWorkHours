@@ -1,0 +1,463 @@
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
+import { CalendarDays, CircleCheck, Clock3, Database, Menu, Plus, Search, Settings2, SlidersHorizontal, X, Zap, CircleHelp } from 'lucide-react'
+import { EntityIcon, ErrorNotice, Modal } from './components'
+import { RecordEditor } from './RecordEditor'
+import type { Draft } from './RecordEditor'
+import { SchemaEditor } from './SchemaEditor'
+import { ViewDialog } from './ViewDialog'
+import { WorkspaceTable } from './WorkspaceTable'
+import { AppearanceEditor } from './AppearanceEditor'
+import { ShortcutEditor } from './ShortcutEditor'
+import { bindingLabel, canInvokeWhileTyping, defaultBindings, findShortcut } from './shortcuts'
+import { applyAppearance, defaultAppearance } from './appearance'
+import type { Appearance } from './appearance'
+import { durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
+import type { Definition, Entity, Entry, Preferences, SmartButton, Values, View, Workspace } from './model'
+import './App.css'
+
+const displayDate = new Intl.DateTimeFormat('uk-UA', {
+  timeZone: 'Europe/Prague', day: 'numeric', month: 'long', year: 'numeric',
+})
+
+const settingsHelp = {
+  appearance: 'Змінює кольори застосунку. Вибери готову тему або налаштуй власну палітру. Наприклад, для темного фону вибери «Графіт».',
+  clock: 'Змінює вигляд часу у формах і таблицях одразу після вибору. Наприклад, 16:30 стане 04:30 PM. У базі час зберігається у 24-годинному форматі.',
+  search: 'Показує поле пошуку над таблицею. Наприклад, введи код ITA або слово з опису, щоб знайти запис.',
+  totals: 'Показує кількість записів і сумарну тривалість. Наприклад, два записи по 45 хв дадуть підсумок 1 год 30 хв.',
+  buttons: 'Показує швидкі дії у формах і меню записів. Наприклад, «Додати час» у задачі відкриє журнал із підставленою задачею, а «Зараз» заповнить час у формі.',
+  shortcuts: 'Комбінації працюють незалежно від розкладки. Наприклад, стандартна клавіша N відкриває новий запис і в українській розкладці, де вона друкує «т».',
+  collapseGroups: 'Додає стрілки для згортання груп у поданнях із групуванням. Наприклад, можна сховати записи по завершеній задачі й залишити її заголовок.',
+  duplicate: 'Додає кнопку копіювання у формі редагування. Наприклад, можна створити новий запис із тим самим описом і задачею та змінити його час.',
+} satisfies Record<keyof typeof preferenceLabels | 'clock' | 'appearance', string>
+
+function SettingsHelp({ label, text }: { label: string; text: string }) {
+  const id = useId()
+  return <span className="settings-help">
+    <button className="settings-help-button" type="button" aria-label={'Довідка: ' + label} aria-describedby={id}>
+      <CircleHelp size={16} />
+    </button>
+    <span className="settings-tooltip" id={id} role="tooltip">{text}</span>
+  </span>
+}
+
+function PreferencesDialog({ preferences, close, save, saveClock, previewAppearance }: {
+  preferences: Preferences; close: () => void; save: (value: Preferences) => Promise<void>
+  saveClock: (use12HourClock: boolean) => Promise<void>
+  previewAppearance: (appearance: Appearance) => void
+}) {
+  const [values, setValues] = useState(preferences)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [clockBusy, setClockBusy] = useState(false)
+  const [tab, setTab] = useState<'general' | 'shortcuts'>('general')
+  const formId = useId()
+  async function changeClock(use12HourClock: boolean) {
+    if (clockBusy || busy) return
+    setClockBusy(true)
+    setError('')
+    try {
+      await saveClock(use12HourClock)
+      setValues(current => ({ ...current, use12HourClock }))
+    } catch (issue) { setError((issue as Error).message) }
+    finally { setClockBusy(false) }
+  }
+  return <Modal title="Налаштування" close={() => { if (!busy && !clockBusy) close() }}>
+    <form onSubmit={async event => {
+      event.preventDefault()
+      if (clockBusy || busy) return
+      setBusy(true)
+      try { await save(values) }
+      catch (issue) { setError((issue as Error).message); setBusy(false) }
+    }}>
+      <div className="modal-body editor-stack">
+        <div className="editor-tabs" role="tablist" aria-label="Розділи налаштувань">
+          {([['general', 'Загальні'], ['shortcuts', 'Скорочення']] as const).map(([id, label]) =>
+            <button type="button" role="tab" key={id} id={formId + '-' + id}
+              className={tab === id ? 'selected' : undefined} tabIndex={tab === id ? 0 : -1}
+              aria-selected={tab === id} aria-controls={formId + '-panel'} onClick={() => setTab(id)}
+              onKeyDown={event => {
+                if (event.code !== 'ArrowLeft' && event.code !== 'ArrowRight') return
+                event.preventDefault()
+                const next = id === 'general' ? 'shortcuts' : 'general'
+                setTab(next)
+                document.getElementById(formId + '-' + next)?.focus()
+              }}>{label}</button>)}
+        </div>
+        <ErrorNotice error={error} />
+        <div className="editor-stack" role="tabpanel" id={formId + '-panel'} aria-labelledby={formId + '-' + tab}>
+        {tab === 'general' ? <>
+        <AppearanceEditor value={values.appearance ?? defaultAppearance}
+          help={<SettingsHelp label="Оформлення" text={settingsHelp.appearance} />}
+          change={appearance => {
+            setValues(current => ({ ...current, appearance }))
+            previewAppearance(appearance)
+          }} />
+        <fieldset className="time-format">
+          <legend>Формат часу <SettingsHelp label="Формат часу" text={settingsHelp.clock} /></legend>
+          <div className="time-format-options">
+            <label><input type="radio" name="time-format" checked={values.use12HourClock} disabled={clockBusy || busy}
+              onChange={() => void changeClock(true)} /> 12 годин</label>
+            <label><input type="radio" name="time-format" checked={!values.use12HourClock} disabled={clockBusy || busy}
+              onChange={() => void changeClock(false)} /> 24 години</label>
+          </div>
+        </fieldset>
+        {Object.entries(preferenceLabels).filter(([key]) => key !== 'shortcuts').map(([key, label]) => {
+          const field = key as keyof typeof preferenceLabels
+          const id = formId + '-' + field
+          return <div className="preference-row" key={field}>
+            <label htmlFor={id} className="checkbox-label">
+              <input id={id} type="checkbox" checked={values[field]} onChange={event =>
+                setValues({ ...values, [field]: event.target.checked })} />
+              <span>{label}</span>
+            </label>
+            <SettingsHelp label={label} text={settingsHelp[field]} />
+          </div>
+        })}
+        </> : <>
+          <div className="preference-row">
+            <label className="checkbox-label"><input type="checkbox" checked={values.shortcuts}
+              onChange={event => setValues({ ...values, shortcuts: event.target.checked })} /> Увімкнути скорочення</label>
+            <SettingsHelp label="Клавіатурні скорочення" text={settingsHelp.shortcuts} />
+          </div>
+          <ShortcutEditor bindings={values.shortcutBindings}
+            change={shortcutBindings => setValues(current => ({ ...current, shortcutBindings }))} />
+        </>}
+        </div>
+      </div>
+      <footer className="modal-footer"><button className="button outline" type="button" disabled={busy || clockBusy} onClick={close}>Скасувати</button>
+        <button type="submit" className="button primary" disabled={busy || clockBusy}>{busy ? 'Збереження…' : 'Зберегти'}</button></footer>
+    </form>
+  </Modal>
+}
+
+function ViewSummary({ entity, records, filtered, view }: {
+  entity: Entity; records: Entry[]; filtered: Entry[]; view: View
+}) {
+  const duration = entity.definition.fields.find(field => field.type === 'duration')
+  const minutes = duration ? filtered.reduce((sum, entry) => sum + Number(getValue(duration, entry.values) ?? 0), 0) : 0
+  const group = entity.definition.fields.find(field => field.id === view.groupBy)
+  const groups = group ? new Set(filtered.map(entry => {
+    const value = getValue(group, entry.values)
+    return JSON.stringify(Array.isArray(value) ? [...value].sort() : value)
+  })).size : 0
+  return <div className="summary-grid">
+    <div className="summary-item"><p>Усього записів</p><strong>{records.length}</strong></div>
+    <div className="summary-item"><p>У поданні</p><strong>{filtered.length}</strong></div>
+    <div className="summary-item summary-total">
+      <p>{duration ? 'Загальна тривалість' : group ? 'Групи в поданні' : 'Збережені подання'}</p>
+      <strong>{duration ? durationText(minutes) : group ? groups : entity.definition.views.length}</strong>
+    </div>
+  </div>
+}
+
+export default function App() {
+  const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const [entityId, setEntityId] = useState('journal')
+  const [viewIds, setViewIds] = useState<Record<string, string>>({})
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
+  const [schema, setSchema] = useState<Entity | null>(null)
+  const [viewDraft, setViewDraft] = useState<{ view: View; existing: boolean } | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [duplicateKey, setDuplicateKey] = useState(0)
+  const [settings, setSettings] = useState(false)
+  const [appearancePreview, setAppearancePreview] = useState<Appearance | null>(null)
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [working, setWorking] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [instant, setInstant] = useState(() => new Date())
+  const appearance = appearancePreview ?? workspace?.preferences.appearance ?? defaultAppearance
+  useLayoutEffect(() => { applyAppearance(appearance) }, [appearance])
+
+  useEffect(() => {
+    const timer = setInterval(() => setInstant(new Date()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    request<Workspace>('/workspace').then(data => { if (active) setWorkspace(data) })
+      .catch(issue => { if (active) setError((issue as Error).message) })
+    return () => { active = false }
+  }, [loadAttempt])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 3200)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  const entity = workspace?.entities.find(item => item.id === entityId) ?? workspace?.entities[0]
+  const view = entity?.definition.views.find(item => item.id === viewIds[entity.id]) ?? entity?.definition.views[0]
+  const filtered = workspace && entity && view
+    ? selectEntries(entity, view, workspace.preferences.search ? search : '', workspace, today(instant)) : []
+  const selectedEntry = filtered.find(item => item.id === selectedEntryId)
+
+  function selectEntity(id: string) {
+    setEntityId(id)
+    setSelectedEntryId(null)
+    setSearch('')
+    setMobileOpen(false)
+    setError('')
+  }
+  function create(target = entity, values: Values = {}) {
+    if (target) setDraft({ entity: target, values })
+  }
+  function edit(entry: Entry, confirmDelete = false) {
+    const target = workspace?.entities.find(item => item.id === entry.entityId)
+    if (target) setDraft({ entity: target, entry, values: entry.values, confirmDelete })
+  }
+
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!workspace?.preferences.shortcuts || event.defaultPrevented || event.repeat) return
+    const action = findShortcut(workspace.preferences.shortcutBindings, event)
+    if (!action) return
+    const dialogOpen = !!(schema || viewDraft || draft || settings)
+    const editing = event.target instanceof HTMLElement && !!event.target.closest('input, textarea, select, [contenteditable]')
+
+    if (action === 'save') {
+      if (editing && !canInvokeWhileTyping(event)) return
+      const submit = document.querySelector<HTMLButtonElement>('dialog[open] .modal-footer button[type="submit"]')
+      if (submit?.form && !submit.disabled) {
+        event.preventDefault()
+        submit.form.requestSubmit(submit)
+      }
+      return
+    }
+
+    if (dialogOpen) return
+    if (action === 'clearSearch' && event.target === searchInput.current && search && canInvokeWhileTyping(event)) {
+      event.preventDefault()
+      setSearch('')
+      return
+    }
+    if (editing) return
+
+    switch (action) {
+      case 'edit':
+        event.preventDefault()
+        if (selectedEntry) edit(selectedEntry)
+        break
+      case 'delete':
+        if (selectedEntry) {
+          event.preventDefault()
+          edit(selectedEntry, true)
+        }
+        break
+      case 'create':
+        event.preventDefault()
+        create()
+        break
+      case 'duplicate':
+        event.preventDefault()
+        if (selectedEntry && workspace.preferences.duplicate) create(entity, selectedEntry.values)
+        break
+      case 'settings':
+        event.preventDefault()
+        setMobileOpen(false)
+        setSettings(true)
+        break
+      case 'search':
+        if (workspace.preferences.search) {
+          event.preventDefault()
+          searchInput.current?.focus()
+        }
+        break
+      case 'journal':
+      case 'tasks':
+        event.preventDefault()
+        selectEntity(action)
+        break
+      case 'view':
+        if (view) {
+          event.preventDefault()
+          setViewDraft({ view, existing: true })
+        }
+        break
+    }
+  })
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => handleShortcut(event)
+    window.addEventListener('keydown', listener)
+    return () => window.removeEventListener('keydown', listener)
+  }, [])
+
+  async function saveSchema(target: Entity, definition: Definition) {
+    const result = await request<{ entity: Entity; records: Entry[] }>('/entities/' + target.id, target.version ? 'PUT' : 'POST', {
+      version: target.version || null, definition,
+    })
+    setWorkspace(current => current && ({
+      ...current,
+      entities: current.entities.some(item => item.id === target.id)
+        ? current.entities.map(item => item.id === target.id ? result.entity : item) : [...current.entities, result.entity],
+      records: current.records.map(item => result.records.find(row => row.id === item.id) ?? item),
+    }))
+    setNotice('Налаштування збережено')
+    return result.entity
+  }
+
+  async function saveEntry(target: Entity, values: Values, entry?: Entry) {
+    const path = '/entities/' + target.id + '/records' + (entry ? '/' + entry.id : '')
+    const saved = await request<Entry>(path, entry ? 'PUT' : 'POST', { values, version: entry?.version })
+    setWorkspace(current => current && ({
+      ...current, records: entry ? current.records.map(row => row.id === saved.id ? saved : row) : [saved, ...current.records],
+    }))
+    setNotice('Запис збережено')
+  }
+
+  async function runButton(entry: Entry, button: SmartButton) {
+    if (!workspace || working) return
+    const target = workspace.entities.find(item => item.id === (button.action === 'create' ? button.targetEntityId : entry.entityId))
+    if (!target) return
+    const values: Values = {}
+    for (const field of button.assignments) {
+      if (field.source === 'current') {
+        const definition = target.definition.fields.find(item => item.id === field.fieldId)
+        values[field.fieldId] = definition?.type === 'multiRelation' ? [entry.id] : entry.id
+      } else if (field.source === 'now') values[field.fieldId] = localNow()
+      else if (field.source === 'today') values[field.fieldId] = today()
+      else values[field.fieldId] = field.value ?? null
+    }
+    if (button.action === 'create') { create(target, values); return }
+    setWorking(true)
+    setError('')
+    try { await saveEntry(target, { ...entry.values, ...values }, entry) }
+    catch (issue) { setError((issue as Error).message) }
+    finally { setWorking(false) }
+  }
+
+  if (!workspace || !entity || !view) return <main className="loading-state">
+    <div className="brand-icon"><Clock3 size={21} /></div><h1>ITA WorkHours</h1>
+    <ErrorNotice error={error} />
+    {error ? <button className="button outline" onClick={() => { setError(''); setLoadAttempt(attempt => attempt + 1) }}>Повторити</button>
+      : <><p className="muted" role="status">Завантаження робочого простору…</p>
+        <div className="loading-ledger" aria-hidden="true"><span /><span /><span /></div></>}
+  </main>
+
+  const records = workspace.records.filter(row => row.entityId === entity.id)
+  const searchShortcut = (workspace.preferences.shortcutBindings ?? defaultBindings).search[0]
+  const activeFilters = view.filters?.length ?? 0
+  const sortedEntities = [...workspace.entities].sort((a, b) =>
+    Number(b.id === 'journal') - Number(a.id === 'journal') || Number(b.id === 'tasks') - Number(a.id === 'tasks'))
+  return <div className="layout">
+    {mobileOpen && <button className="mobile-scrim" aria-label="Закрити навігацію" onClick={() => setMobileOpen(false)} />}
+    <aside className={'sidebar' + (mobileOpen ? ' mobile-open' : '')}>
+      <div className="brand"><div className="brand-icon"><Clock3 size={19} /></div><strong>ITA WorkHours</strong></div>
+      <div className="nav-heading"><span>Сутності</span>
+        <button className="button icon ghost" title="Нова сутність" aria-label="Нова сутність" onClick={() => { setMobileOpen(false); setSchema(freshEntity()) }}><Plus size={17} /></button></div>
+      <nav aria-label="Сутності" className="entity-nav">
+        {sortedEntities.map(item => <button key={item.id} className={item.id === entity.id ? 'current' : ''}
+          aria-current={item.id === entity.id ? 'page' : undefined} onClick={() => selectEntity(item.id)}>
+          <EntityIcon name={item.definition.icon} /><span>{item.definition.name}</span>
+        </button>)}
+      </nav>
+      <div className="sidebar-footer">
+        <button className="button ghost" onClick={() => { setMobileOpen(false); setSettings(true) }}><Settings2 size={17} /> Налаштування</button>
+        <div className="storage"><Database size={15} /> Локальна SQLite</div>
+      </div>
+    </aside>
+    <div className="main-layout">
+      <header className="topbar">
+        <button className="button icon ghost mobile-toggle" aria-label="Відкрити навігацію" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
+        <div className="topbar-title">Робочий простір</div>
+        <div className="top-date"><CalendarDays size={16} /> {displayDate.format(instant)}</div>
+      </header>
+      <main className="content">
+        <header className="entity-header">
+          <div className="entity-title">
+            <h1>{entity.definition.name}</h1>
+            <p>{entity.id === 'journal' ? 'Облік робочого часу' : entity.id === 'tasks' ? 'Задачі та пов’язані записи' : 'Записи та подання'}</p>
+          </div>
+          <button className="button primary" onClick={() => create()}><Plus size={18} /> Новий запис</button>
+        </header>
+        <ErrorNotice error={error} />
+        <section className="data-card" aria-label="Таблиця записів">
+          <div className="data-heading">
+            <div className="table-title"><h2>Записи</h2>
+              {view.timeZone && <span className="view-zone-badge" title={view.timeZone.source + ' → ' + view.timeZone.target}>
+                {view.timeZone.target}</span>}
+            </div>
+            {workspace.preferences.totals && <ViewSummary entity={entity} records={records} filtered={filtered} view={view} />}
+          </div>
+          <div className="view-toolbar">
+            <nav className="view-nav" aria-label="Подання">
+              {entity.definition.views.map(item => <button key={item.id} className={view.id === item.id ? 'active' : ''}
+                aria-current={view.id === item.id ? 'true' : undefined} onClick={() => {
+                  setViewIds(current => ({ ...current, [entity.id]: item.id })); setSearch(''); setSelectedEntryId(null)
+                }}>{item.name}</button>)}
+              <button className="add-view" title="Нове подання" aria-label="Нове подання" onClick={() => setViewDraft({
+                existing: false, view: { id: newId(), name: '', columns: [...view.columns] },
+              })}><Plus size={17} /></button>
+            </nav>
+            <div className="view-tools">
+              {workspace.preferences.search && <div className="search">
+                <Search size={16} /><input ref={searchInput} aria-label="Пошук записів" placeholder="Пошук" value={search} onChange={event => setSearch(event.target.value)} />
+                {search ? <button className="button icon ghost" aria-label="Очистити пошук" onClick={() => setSearch('')}><X size={14} /></button> :
+                  workspace.preferences.shortcuts && searchShortcut && <kbd>{bindingLabel(searchShortcut)}</kbd>}
+              </div>}
+              <button className="button outline small" aria-label="Налаштувати подання" onClick={() => setViewDraft({ view, existing: true })}>
+                <SlidersHorizontal size={15} /> <span>Подання</span>{activeFilters > 0 && <span className="count">{activeFilters}</span>}
+              </button>
+              <button className="button outline small schema-button" onClick={() => setSchema(entity)}>
+                <Settings2 size={15} /> Схема сутності
+              </button>
+            </div>
+          </div>
+          <WorkspaceTable key={entity.id + '/' + view.id} entity={entity} view={view} workspace={workspace} entries={filtered} allCount={records.length}
+            selectedEntryId={selectedEntry?.id} selectEntry={setSelectedEntryId}
+            create={() => create()} edit={edit} runButton={(row, button) => void runButton(row, button)} busy={working} />
+          {records.length > 0 && workspace.preferences.buttons && entity.definition.buttons.length > 0 && <footer className="data-footer">
+            <span><Zap size={14} /> Дії доступні в меню запису</span></footer>}
+        </section>
+      </main>
+    </div>
+    {schema && <SchemaEditor entity={schema} workspace={workspace} close={() => setSchema(null)} save={async definition => {
+      await saveSchema(schema, definition)
+      selectEntity(schema.id)
+      setSchema(null)
+    }} />}
+    {viewDraft && <ViewDialog entity={entity} initial={viewDraft.view} existing={viewDraft.existing} workspace={workspace}
+      close={() => setViewDraft(null)} save={async (updated, remove) => {
+        const views = remove ? entity.definition.views.filter(item => item.id !== updated.id) : viewDraft.existing
+          ? entity.definition.views.map(item => item.id === updated.id ? updated : item) : [...entity.definition.views, updated]
+        await saveSchema(entity, { ...entity.definition, views })
+        setViewIds(current => ({ ...current, [entity.id]: remove ? views[0].id : updated.id }))
+        setViewDraft(null)
+      }} />}
+    {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)}
+      save={async values => {
+        await saveEntry(draft.entity, values, draft.entry)
+        if (!draft.entry && draft.entity.id !== entity.id) {
+          selectEntity(draft.entity.id)
+          setViewIds(current => ({ ...current, [draft.entity.id]: draft.entity.definition.views[0].id }))
+        }
+        setDraft(null)
+      }}
+      duplicate={values => { create(draft.entity, values); setDuplicateKey(count => count + 1) }}
+      remove={async () => {
+        const entry = draft.entry
+        if (!entry) return
+        await request('/entities/' + draft.entity.id + '/records/' + entry.id + '?version=' + entry.version, 'DELETE')
+        setWorkspace(current => current && ({ ...current, records: current.records.filter(item => item.id !== entry.id) }))
+        setDraft(null)
+        setNotice('Запис видалено')
+      }} />}
+    {settings && <PreferencesDialog preferences={workspace.preferences} previewAppearance={setAppearancePreview} close={() => {
+      setAppearancePreview(null)
+      setSettings(false)
+    }}
+      saveClock={async use12HourClock => {
+        const saved = await request<Preferences>('/preferences/clock', 'PUT', { use12HourClock })
+        setWorkspace(current => current && ({ ...current, preferences: saved }))
+      }} save={async preferences => {
+      const saved = await request<Preferences>('/preferences', 'PUT', preferences)
+      setWorkspace(current => current && ({ ...current, preferences: saved }))
+      setAppearancePreview(null)
+      setNotice('Налаштування збережено')
+      setSettings(false)
+    }} />}
+    {notice && <div className="toast" role="status"><CircleCheck size={18} /> {notice}</div>}
+  </div>
+}

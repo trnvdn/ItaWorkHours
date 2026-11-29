@@ -1,0 +1,174 @@
+import { formatDateInput } from './timeInput'
+import { convertViewTime } from './viewTimeZone'
+import type { ViewTimeZone } from './viewTimeZone'
+import type { Appearance } from './appearance'
+import type { ShortcutBindings } from './shortcuts'
+
+export const fieldTypes = {
+  text: 'Короткий текст', longText: 'Довгий текст', number: 'Число', boolean: 'Прапорець',
+  date: 'Дата', dateTime: 'Дата й час', select: 'Вибір зі списку', relation: 'Зв’язок',
+  multiRelation: 'Кілька зв’язків', url: 'Посилання', duration: 'Тривалість',
+} as const
+export type FieldType = keyof typeof fieldTypes
+export type Value = string | number | boolean | string[] | null
+export type Values = Record<string, Value>
+export type Field = {
+  id: string; name: string; type: FieldType; required?: boolean; options?: string[] | null
+  targetEntityId?: string | null; startFieldId?: string | null; endFieldId?: string | null
+}
+export const operators = {
+  eq: 'Дорівнює', neq: 'Не дорівнює', contains: 'Містить текст', includes: 'Містить запис',
+  gt: 'Більше / пізніше', lt: 'Менше / раніше', empty: 'Порожнє', notEmpty: 'Заповнене', today: 'Сьогодні',
+} as const
+export type Operator = keyof typeof operators
+export type Filter = { fieldId: string; operator: Operator; value?: Value }
+export type View = {
+  id: string; name: string; columns: string[]; groupBy?: string | null
+  sortBy?: string | null; descending?: boolean; filters?: Filter[] | null; matchAny?: boolean
+  timeZone?: ViewTimeZone | null
+}
+export const sources = { fixed: 'Стале значення', current: 'Поточний запис', now: 'Поточні дата й час', today: 'Сьогоднішня дата' } as const
+export type Source = keyof typeof sources
+export type Assignment = { fieldId: string; source: Source; value?: Value }
+export type SmartButton = { id: string; name: string; action: 'create' | 'update'; targetEntityId?: string | null; assignments: Assignment[] }
+export type Definition = { name: string; singular: string; icon: string; titleFieldId: string; fields: Field[]; views: View[]; buttons: SmartButton[] }
+export type Entity = { id: string; version: number; definition: Definition }
+export type Entry = { id: string; entityId: string; version: number; createdAt: string; values: Values }
+export const preferenceLabels = {
+  search: 'Пошук у таблиці', totals: 'Підсумки та тривалість', buttons: 'Розумні кнопки',
+  shortcuts: 'Клавіатурні скорочення', collapseGroups: 'Згортання груп', duplicate: 'Дублювання записів',
+} as const
+export type Preferences = Record<keyof typeof preferenceLabels, boolean> & {
+  use12HourClock: boolean; appearance?: Appearance | null; shortcutBindings?: ShortcutBindings | null
+}
+export type Workspace = { entities: Entity[]; records: Entry[]; preferences: Preferences }
+
+export async function request<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch('/api' + path, {
+    method,
+    signal,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const details = await response.json().catch(() => null)
+    throw new Error(details?.detail ?? 'Запит завершився помилкою (' + response.status + ').')
+  }
+  return response.status === 204 ? undefined as T : await response.json() as T
+}
+
+export const newId = () => crypto.randomUUID().replaceAll('-', '')
+export const isBlank = (value?: Value) => value == null || value === '' || (Array.isArray(value) && !value.length)
+
+export function freshEntity(): Entity {
+  return {
+    id: newId(), version: 0,
+    definition: {
+      name: '', singular: '', icon: 'folder', titleFieldId: 'title',
+      fields: [{ id: 'title', name: 'Назва', type: 'text', required: true }],
+      views: [{ id: 'all', name: 'Усі записи', columns: ['title'] }], buttons: [],
+    },
+  }
+}
+
+export const iconLabels = { journal: 'Книга', tasks: 'Задачі', folder: 'Папка', people: 'Люди', tag: 'Мітка', calendar: 'Календар' }
+
+const pragueTime = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Prague', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+})
+export const localNow = (instant = new Date()) => pragueTime.format(instant).replace(' ', 'T')
+export const today = (instant?: Date) => localNow(instant).slice(0, 10)
+export function getValue(field: Field, values: Values): Value {
+  if (field.type !== 'duration') return values[field.id] ?? (field.type === 'boolean' ? false : null)
+  const start = values[field.startFieldId ?? '']
+  const end = values[field.endFieldId ?? '']
+  if (typeof start !== 'string' || typeof end !== 'string') return null
+  const minutes = (Date.parse(end + 'Z') - Date.parse(start + 'Z')) / 60_000
+  return Number.isFinite(minutes) && minutes >= 0 ? minutes : null
+}
+
+export function durationText(minutes: number) {
+  return minutes < 60 ? minutes + ' хв' : Math.floor(minutes / 60) + ' год ' + (minutes % 60 ? minutes % 60 + ' хв' : '')
+}
+
+export function entryTitle(entry: Entry, workspace: Workspace) {
+  const entity = workspace.entities.find(item => item.id === entry.entityId)
+  const text = String(entry.values[entity?.definition.titleFieldId ?? ''] ?? '')
+  return text.split('\n')[0] || 'Без назви'
+}
+
+export function displayValue(field: Field, value: Value, workspace: Workspace, timeZone?: ViewTimeZone | null): string {
+  if (isBlank(value)) return '—'
+  if (field.type === 'boolean') return value ? 'Позначено' : 'Без позначки'
+  if (field.type === 'duration') return durationText(Number(value)).trim()
+  if (field.type === 'date' || field.type === 'dateTime') {
+    const local = field.type === 'dateTime' && timeZone ? convertViewTime(String(value), timeZone) : String(value)
+    if (local === null) return 'Час не конвертовано'
+    const formatted = formatDateInput(local, workspace.preferences.use12HourClock)
+    return field.type === 'dateTime' ? formatted.slice(0, 10) + ' · ' + formatted.slice(11) : formatted
+  }
+  if (field.type === 'relation' || field.type === 'multiRelation') {
+    return (Array.isArray(value) ? value : [value]).map(id => {
+      const record = workspace.records.find(item => item.id === id)
+      return record ? entryTitle(record, workspace) : String(id)
+    }).join(', ')
+  }
+  return String(value)
+}
+
+export function operatorOptions(type: FieldType): Operator[] {
+  const result: Operator[] = type === 'multiRelation' ? ['includes'] : ['eq', 'neq']
+  if (type === 'text' || type === 'longText' || type === 'url') result.push('contains')
+  if (type === 'number' || type === 'duration' || type === 'date' || type === 'dateTime') result.push('gt', 'lt')
+  if (type === 'date' || type === 'dateTime') result.push('today')
+  return [...result, 'empty', 'notEmpty']
+}
+export const needsFilterValue = (operator: Operator) => !['empty', 'notEmpty', 'today'].includes(operator)
+export function filterField(field: Field, operator: Operator): Field {
+  if (operator === 'contains') return { ...field, type: 'text' }
+  if (field.type === 'duration') return { ...field, type: 'number' }
+  if (field.type === 'multiRelation') return { ...field, type: 'relation' }
+  return field
+}
+function matches(value: Value, filter: Filter, localDate: string) {
+  const target = filter.value ?? null
+  switch (filter.operator) {
+    case 'eq': return value === target
+    case 'neq': return value !== target
+    case 'contains': return typeof value === 'string' && value.toLocaleLowerCase('uk').includes(String(target).toLocaleLowerCase('uk'))
+    case 'includes': return Array.isArray(value) && value.includes(String(target))
+    case 'gt': return value != null && target != null && value > target
+    case 'lt': return value != null && target != null && value < target
+    case 'empty': return isBlank(value)
+    case 'notEmpty': return !isBlank(value)
+    case 'today': return typeof value === 'string' && value.slice(0, 10) === localDate
+  }
+}
+
+export function selectEntries(entity: Entity, view: View, search: string, workspace: Workspace, localDate: string) {
+  const fields = entity.definition.fields
+  const byId = new Map(fields.map(field => [field.id, field]))
+  const query = search.trim().toLocaleLowerCase('uk')
+  const entries = workspace.records.filter(entry => {
+    if (entry.entityId !== entity.id) return false
+    const filters = (view.filters ?? []).map(filter => {
+      const field = byId.get(filter.fieldId)
+      return field ? matches(getValue(field, entry.values), filter, localDate) : false
+    })
+    if (filters.length && !(view.matchAny ? filters.some(Boolean) : filters.every(Boolean))) return false
+    return !query || fields.some(field =>
+      displayValue(field, getValue(field, entry.values), workspace, view.timeZone).toLocaleLowerCase('uk').includes(query))
+  })
+  const sort = view.sortBy ? byId.get(view.sortBy) : undefined
+  if (sort) entries.sort((left, right) => {
+    const a = getValue(sort, left.values)
+    const b = getValue(sort, right.values)
+    if (isBlank(a)) return isBlank(b) ? 0 : 1
+    if (isBlank(b)) return -1
+    const compare = typeof a === 'number' && typeof b === 'number' ? a - b :
+      (sort.type === 'date' || sort.type === 'dateTime' ? String(a).localeCompare(String(b)) :
+        displayValue(sort, a, workspace).localeCompare(displayValue(sort, b, workspace), 'uk', { numeric: true }))
+    return view.descending ? -compare : compare
+  })
+  return entries
+}

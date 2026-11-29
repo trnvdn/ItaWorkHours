@@ -1,0 +1,56 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
+
+namespace ItaWorkHours;
+
+public static class WorkspaceHost
+{
+    public static WebApplication Build(WebApplicationBuilder builder, string? defaultDatabaseFile = null,
+        string? envFile = null, IFileProvider? assets = null)
+    {
+        defaultDatabaseFile ??= Path.Combine(builder.Environment.ContentRootPath, "data", "workhours.sqlite");
+        envFile ??= Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", ".env"));
+        var databaseFile = Path.GetFullPath(builder.Configuration["DatabaseFile"] ?? defaultDatabaseFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(databaseFile)!);
+        var connection = new SqliteConnectionStringBuilder { DataSource = databaseFile }.ToString();
+        builder.Services.AddDbContext<WorkspaceDb>(options => options.UseSqlite(connection));
+        builder.Services.AddSingleton<Func<ItaCredentials>>(_ => () => ItaCredentials.Load(envFile));
+        builder.Services.AddHttpClient("ITA", client =>
+        {
+            client.BaseAddress = new Uri("https://m2.it.ua/ws/api/");
+            client.Timeout = TimeSpan.FromSeconds(60);
+            client.MaxResponseContentBufferSize = 32 * 1024 * 1024;
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            .RemoveAllLoggers();
+        builder.Services.AddSingleton<ItaClient>();
+
+        var app = builder.Build();
+        if (assets is null)
+        {
+            app.UseDefaultFiles();
+            app.UseStaticFiles();
+        }
+        else
+        {
+            app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = assets });
+            app.UseStaticFiles(new StaticFileOptions { FileProvider = assets });
+        }
+
+        app.MapWorkspace();
+        app.MapIta();
+        app.MapFallback("/api/{**path}", () => Results.NotFound());
+        if (assets is null) app.MapFallbackToFile("index.html");
+        else app.MapFallbackToFile("index.html", new StaticFileOptions { FileProvider = assets });
+        return app;
+    }
+
+    public static async Task Initialize(WebApplication app)
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<WorkspaceDb>();
+        await db.Database.MigrateAsync();
+        await WorkspaceSeed.Initialize(db);
+    }
+}

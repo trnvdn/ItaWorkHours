@@ -1,0 +1,174 @@
+using Microsoft.EntityFrameworkCore;
+using static ItaWorkHours.WorkspaceRules;
+
+namespace ItaWorkHours;
+
+internal static class WorkspaceApi
+{
+    public static void MapWorkspace(this WebApplication app)
+    {
+        var api = app.MapGroup("/api");
+        api.AddEndpointFilter(async (context, next) =>
+        {
+            try { return await next(context); }
+            catch (WorkspaceException error) { return Results.Problem(detail: error.Message, statusCode: error.Status); }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Results.Problem(detail: "Дані вже змінено. Оновіть сторінку й повторіть дію.", statusCode: 409);
+            }
+        });
+
+        api.MapGet("/workspace", async (WorkspaceDb db) =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var entities = (await db.Entities.AsNoTracking().ToListAsync()).Select(x => x.ToDto()).ToArray();
+            var records = (await db.Records.AsNoTracking().OrderByDescending(x => x.CreatedAt).ToListAsync())
+                .Select(x => x.ToDto()).ToArray();
+            var preferences = await db.Preferences.AsNoTracking().SingleAsync();
+            await transaction.CommitAsync();
+            return Results.Ok(new { entities, records, preferences = WorkspaceJson.Read<WorkspacePreferences>(preferences.Settings) });
+        });
+
+        api.MapPut("/preferences", async (WorkspacePreferences preferences, WorkspaceDb db) =>
+        {
+            ValidateAppearance(preferences.Appearance);
+            ValidateShortcutBindings(preferences.ShortcutBindings);
+            var row = await db.Preferences.SingleAsync();
+            row.Settings = WorkspaceJson.Write(preferences);
+            await db.SaveChangesAsync();
+            return Results.Ok(preferences);
+        });
+
+        api.MapPut("/preferences/clock", async (ClockPreference input, WorkspaceDb db) =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var row = await db.Preferences.SingleAsync();
+            var current = WorkspaceJson.Read<WorkspacePreferences>(row.Settings);
+            var updated = current with { Use12HourClock = input.Use12HourClock };
+            row.Settings = WorkspaceJson.Write(updated);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return Results.Ok(updated);
+        });
+
+        api.MapPost("/entities/{id:guid}", (Guid id, EntityInput input, WorkspaceDb db) =>
+            SaveEntity(id.ToString("N"), input, db, true));
+        api.MapPut("/entities/{id}", (string id, EntityInput input, WorkspaceDb db) => SaveEntity(id, input, db, false));
+        api.MapPost("/entities/{entityId}/records", (string entityId, RecordInput input, WorkspaceDb db) =>
+            SaveRecord(entityId, Guid.NewGuid().ToString("N"), input, db, true));
+        api.MapPut("/entities/{entityId}/records/{id}", (string entityId, string id, RecordInput input, WorkspaceDb db) =>
+            SaveRecord(entityId, id, input, db, false));
+        api.MapDelete("/entities/{entityId}/records/{id}", DeleteRecord);
+    }
+
+    private static async Task<IResult> SaveEntity(string id, EntityInput input, WorkspaceDb db, bool create)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var rows = await db.Entities.ToListAsync();
+        var row = rows.SingleOrDefault(x => x.Id == id);
+        if (!create && row is null) return Results.NotFound();
+        Require(!create || row is null, "Сутність із таким ідентифікатором уже існує.", 409);
+        if (row is not null) CheckVersion(row.Version, input.Version);
+
+        var definitions = rows.ToDictionary(x => x.Id, x => x.ToDto().Definition);
+        var recordRows = await db.Records.ToListAsync();
+        var records = recordRows.ToDictionary(x => x.Id, x => x.ToDto());
+        var definition = input.Definition ?? throw new WorkspaceException("Вкажіть схему сутності.");
+        definitions[id] = definition;
+        ValidateDefinition(id, definition, definitions, records);
+        foreach (var other in definitions.Where(x => x.Key != id))
+            ValidateDefinition(other.Key, other.Value, definitions, records);
+
+        var currentTypes = definition.Fields.ToDictionary(x => x.Id, x => x);
+        var oldFields = row?.ToDto().Definition.Fields ?? [];
+        foreach (var recordRow in recordRows.Where(x => x.EntityId == id))
+        {
+            var values = records[recordRow.Id].Values;
+            foreach (var field in oldFields)
+            {
+                var retained = currentTypes.TryGetValue(field.Id, out var updated);
+                if (retained && updated!.Type != "duration") continue;
+                if (!values.TryGetValue(field.Id, out var value)) continue;
+                if (!Blank(value) && !(field.Type == "boolean" && value.ValueKind == System.Text.Json.JsonValueKind.False))
+                    throw new WorkspaceException($"Поле «{field.Name}» містить дані. Очистьте їх перед вилученням поля.", 409);
+                values.Remove(field.Id);
+            }
+            var normalized = ValidateValues(definition, values, records);
+            var json = WorkspaceJson.Write(normalized);
+            if (recordRow.Values == json) continue;
+            recordRow.Values = json;
+            recordRow.Version++;
+        }
+
+        if (row is null)
+        {
+            row = new EntityRow { Id = id };
+            db.Entities.Add(row);
+        }
+        else row.Version++;
+        row.Definition = WorkspaceJson.Write(definition);
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return Results.Ok(new { entity = row.ToDto(), records = recordRows.Where(x => x.EntityId == id).Select(x => x.ToDto()) });
+    }
+
+    private static async Task<IResult> SaveRecord(string entityId, string id, RecordInput input, WorkspaceDb db, bool create)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var entity = await db.Entities.FindAsync(entityId);
+        if (entity is null) return Results.NotFound();
+        var row = create ? null : await db.Records.FindAsync(id);
+        if (!create && row?.EntityId != entityId) return Results.NotFound();
+        if (row is not null) CheckVersion(row.Version, input.Version);
+        var records = (await db.Records.AsNoTracking().ToListAsync()).ToDictionary(x => x.Id, x => x.ToDto());
+        var values = ValidateValues(entity.ToDto().Definition,
+            input.Values ?? throw new WorkspaceException("Вкажіть значення полів."), records);
+
+        if (row is null)
+        {
+            row = new RecordRow { Id = id, EntityId = entityId, CreatedAt = DateTime.UtcNow };
+            db.Records.Add(row);
+        }
+        else row.Version++;
+        row.Values = WorkspaceJson.Write(values);
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return Results.Ok(row.ToDto());
+    }
+
+    private static async Task<IResult> DeleteRecord(string entityId, string id, int version, WorkspaceDb db)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var row = await db.Records.FindAsync(id);
+        if (row?.EntityId != entityId) return Results.NotFound();
+        CheckVersion(row.Version, version);
+
+        var definitions = (await db.Entities.AsNoTracking().ToListAsync()).ToDictionary(x => x.Id, x => x.ToDto().Definition);
+        var records = (await db.Records.AsNoTracking().ToListAsync()).Select(x => x.ToDto())
+            .Where(x => x.Id != id).ToDictionary(x => x.Id);
+        foreach (var record in records.Values)
+        {
+            try { ValidateValues(definitions[record.EntityId], record.Values, records); }
+            catch (WorkspaceException)
+            {
+                throw new WorkspaceException($"Видалення заблоковано: на запис посилається сутність «{definitions[record.EntityId].Name}».", 409);
+            }
+        }
+        foreach (var (key, definition) in definitions)
+        {
+            try { ValidateDefinition(key, definition, definitions, records); }
+            catch (WorkspaceException)
+            {
+                throw new WorkspaceException($"Видалення заблоковано: запис використовується в поданні або кнопці сутності «{definition.Name}».", 409);
+            }
+        }
+
+        db.Records.Remove(row);
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return Results.NoContent();
+    }
+
+    private static void CheckVersion(int current, int? expected) =>
+        Require(current == expected, "Дані вже змінено. Оновіть сторінку й повторіть дію.", 409);
+}

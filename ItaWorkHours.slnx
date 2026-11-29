@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="desktop/ItaWorkHours.Desktop.csproj" />
+  <Folder Name="/server/">
+    <Project Path="server/ItaWorkHours.csproj" />
+  </Folder>
+</Solution>
