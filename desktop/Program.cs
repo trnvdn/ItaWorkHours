@@ -14,6 +14,15 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if (args.Length >= 3 && args[0] == "--apply-desktop-update")
+        {
+            DesktopUpdate.Apply(args);
+            return;
+        }
+        const string cleanupPrefix = "--cleanup-desktop-update=";
+        foreach (var argument in args.Where(arg => arg.StartsWith(cleanupPrefix, StringComparison.Ordinal)))
+            DesktopUpdate.CleanHelper(argument[cleanupPrefix.Length..]);
+        args = args.Where(arg => !arg.StartsWith(cleanupPrefix, StringComparison.Ordinal)).ToArray();
         WebApplication? host = null;
         try
         {

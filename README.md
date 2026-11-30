@@ -22,6 +22,12 @@ npm --prefix client run build
 dotnet publish desktop/ItaWorkHours.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o dist/desktop
 ```
 
+## Перевірка оновлень
+
+Версія EXE відображається в заголовку вікна. Починаючи з **0.2.0**, застосунок перевіряє публічні GitHub Releases під час запуску. Якщо з’явилася новіша версія, збережіть відкриту форму й підтвердьте оновлення. Застосунок завантажить ZIP, перевірить контрольну суму SHA-256 і версію EXE, замінить файл та перезапуститься. Ручна перевірка доступна через **Довідка → Перевірити оновлення**. Для перевірки достатньо доступу до Інтернету.
+
+Щоб випустити оновлення, підвищте `<Version>` у [desktop/ItaWorkHours.Desktop.csproj](desktop/ItaWorkHours.Desktop.csproj) до нового номера `X.Y.Z`, зберіть EXE командою вище й опублікуйте стабільний GitHub Release з тегом `vX.Y.Z`. Додайте до його **Assets** архів `ITA-WorkHours-vX.Y.Z-win-x64.zip` з одним файлом `ITA WorkHours.exe` перед публікацією релізу. База та `.env` зберігаються окремо. EXE слід зберігати в папці, у якій користувач має право запису.
+
 ## Запуск вебверсії з коду
 
 Встановіть .NET SDK 10, Node.js і npm. У PowerShell з кореня проєкту виконайте:
