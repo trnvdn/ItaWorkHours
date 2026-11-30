@@ -18,3 +18,5 @@ server/wwwroot/
 .env
 .env.*
 !.env.example
+ita-credentials.bin*
+desktop-close-mode

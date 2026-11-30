@@ -15,6 +15,7 @@ export function EntityIcon({ name, size = 18 }: { name: string; size?: number })
 
 export function Modal({ title, close, children, wide }: { title: string; close: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const backdropPressed = useRef(false)
   const titleId = useId()
   useEffect(() => {
     const dialog = ref.current
@@ -23,7 +24,8 @@ export function Modal({ title, close, children, wide }: { title: string; close: 
   }, [])
   return <dialog ref={ref} className={wide ? 'modal modal-wide' : 'modal'} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); close() }}
-    onClick={event => { if (event.target === event.currentTarget) close() }}>
+    onPointerDown={event => { backdropPressed.current = event.target === event.currentTarget }}
+    onClick={event => { if (backdropPressed.current && event.target === event.currentTarget) close() }}>
     <div className="modal-inner">
       <header className="modal-header"><h2 id={titleId}>{title}</h2>
         <button className="button icon ghost" onClick={close} aria-label="Закрити"><X size={19} /></button></header>
@@ -32,9 +34,10 @@ export function Modal({ title, close, children, wide }: { title: string; close: 
   </dialog>
 }
 
-export function ValueInput({ field, value, onChange, workspace, showNow = false, action }: {
+export function ValueInput({ field, value, onChange, workspace, showNow = false, action, createRelated }: {
   field: Field; value?: Value; onChange: (value: Value) => void; workspace: Workspace; showNow?: boolean
   action?: ReactNode
+  createRelated?: (query: string) => void
 }) {
   if (field.type === 'boolean') return <label className="checkbox-label check-value">
     <input type="checkbox" checked={value === true} onChange={event => onChange(event.target.checked)} />
@@ -55,7 +58,7 @@ export function ValueInput({ field, value, onChange, workspace, showNow = false,
     {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
   </select>
   if (field.type === 'relation') return <RelationSelect label={field.name} options={options} value={text}
-    required={field.required} change={onChange} />
+    required={field.required} change={onChange} create={createRelated} />
   if (field.type === 'select') return <select aria-label={field.name} value={text} required={field.required}
     onChange={event => onChange(event.target.value || null)}>
     <option value="">{options.length ? 'Виберіть…' : 'Немає доступних записів'}</option>

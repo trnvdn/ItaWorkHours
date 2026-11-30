@@ -18,7 +18,7 @@ export function ActionEditor({ button, definition, entityId, workspace, change }
   if (!targets.some(([id]) => id === entityId)) targets.push([entityId, definition])
   const target = (button.action === 'update' || button.targetEntityId === entityId) ? definition
     : targets.find(([id]) => id === button.targetEntityId)?.[1]
-  const fields = target?.fields.filter(field => field.type !== 'duration') ?? []
+  const fields = target?.fields.filter(field => field.type !== 'duration' && field.type !== 'taskDuration') ?? []
   const available = fields.filter(field => !button.assignments.some(item => item.fieldId === field.id))
   const setAssignment = (index: number, value: Assignment) => change({
     ...button, assignments: button.assignments.map((item, position) => position === index ? value : item),

@@ -15,7 +15,9 @@ public static class WorkspaceHost
         Directory.CreateDirectory(Path.GetDirectoryName(databaseFile)!);
         var connection = new SqliteConnectionStringBuilder { DataSource = databaseFile }.ToString();
         builder.Services.AddDbContext<WorkspaceDb>(options => options.UseSqlite(connection));
-        builder.Services.AddSingleton<Func<ItaCredentials>>(_ => () => ItaCredentials.Load(envFile));
+        var credentials = new ItaCredentialStore(envFile, Path.Combine(Path.GetDirectoryName(databaseFile)!, "ita-credentials.bin"));
+        builder.Services.AddSingleton(credentials);
+        builder.Services.AddSingleton<Func<ItaCredentials>>(_ => credentials.Load);
         builder.Services.AddHttpClient("ITA", client =>
         {
             client.BaseAddress = new Uri("https://m2.it.ua/ws/api/");
@@ -40,6 +42,7 @@ public static class WorkspaceHost
 
         app.MapWorkspace();
         app.MapIta();
+        app.MapItaSettings();
         app.MapFallback("/api/{**path}", () => Results.NotFound());
         if (assets is null) app.MapFallbackToFile("index.html");
         else app.MapFallbackToFile("index.html", new StaticFileOptions { FileProvider = assets });

@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Ellipsis, ExternalLink, Plus, SearchX, Zap } from 'lucide-react'
-import { EntityIcon } from './components'
-import { displayValue, durationText, getValue } from './model'
-import type { Entity, Entry, Field, SmartButton, Value, View, Workspace } from './model'
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Zap } from 'lucide-react'
+import { EntityIcon, ErrorNotice, ValueInput } from './components'
+import { displayValue, durationText, entryValue, getValue } from './model'
+import type { Entity, Entry, Field, SmartButton, Value, Values, View, Workspace } from './model'
 import type { ViewTimeZone } from './viewTimeZone'
-import { findShortcut } from './shortcuts'
+import { convertViewTime } from './viewTimeZone'
 
 const colorClass = (field: Field, value: Value) => {
   if (value === 'Готово' || value === 'Низький') return 'pill green'
@@ -13,13 +14,18 @@ const colorClass = (field: Field, value: Value) => {
   return ['pill blue', 'pill purple', 'pill teal'][(field.options?.indexOf(String(value)) ?? 0) % 3] ?? 'pill'
 }
 
+const defaultColumnWidth = (field: Field) => field.type === 'longText' ? 340
+  : field.type === 'relation' || field.type === 'multiRelation' ? 220
+  : field.type === 'dateTime' ? 156 : 112
+
 function Cell({ field, entry, entity, workspace, edit, timeZone }: {
   field: Field; entry: Entry; entity: Entity; workspace: Workspace; edit: (entry: Entry) => void
   timeZone?: ViewTimeZone | null
 }) {
-  const value = getValue(field, entry.values)
-  if (field.id === entity.definition.titleFieldId) return <button className="record-link" onClick={() => edit(entry)}>
-    {String(value ?? 'Без назви')}</button>
+  const value = entryValue(field, entry, workspace)
+  if (field.id === entity.definition.titleFieldId) return <button className="record-link" onClick={event => {
+    if (event.detail === 0) edit(entry)
+  }} onDoubleClick={() => edit(entry)}>{String(value ?? 'Без назви')}</button>
   if (field.type === 'boolean') return <span role="img" className={value ? 'flag on' : 'flag'}
     aria-label={value ? 'Позначено' : 'Без позначки'}>{value && <Check size={12} />}</span>
   if (field.type === 'url' && typeof value === 'string') return <a className="external" href={value} target="_blank" rel="noreferrer" title={value}>
@@ -38,50 +44,121 @@ function Cell({ field, entry, entity, workspace, edit, timeZone }: {
   return <span className={value == null ? 'muted' : undefined} title={text}>{text}</span>
 }
 
-export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, runButton, busy, selectedEntryId, selectEntry }: {
+export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef }: {
   entity: Entity; view: View; workspace: Workspace; entries: Entry[]; allCount: number
   create: () => void; edit: (entry: Entry) => void; runButton: (entry: Entry, button: SmartButton) => void; busy: boolean
-  selectedEntryId?: string; selectEntry: (id: string | null) => void
+  saveInline: (values: Values, entry?: Entry) => Promise<Entry>
+  saveWidth: (fieldId: string, width: number) => void
+  selectedEntryId: string | null; selectEntry: (id: string | null) => void
+  tableRef: Ref<HTMLTableElement>
 }) {
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [menu, setMenu] = useState<{ id: string; x: number; top: number; bottom: number } | null>(null)
+  const [inline, setInline] = useState<{ entry?: Entry; values: Values } | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [clipboardStatus, setClipboardStatus] = useState('')
+  const [widths, setWidths] = useState<Record<string, number>>(() =>
+    workspace.preferences.columnWidths?.[entity.id + '/' + view.id] ?? {})
+  const drag = useRef<{ x: number; width: number } | null>(null)
+  const inlineForm = useRef<HTMLFormElement>(null)
   const columns = view.columns.map(id => entity.definition.fields.find(field => field.id === id)).filter(field => field !== undefined)
   const groupField = entity.definition.fields.find(field => field.id === view.groupBy)
   const durationField = entity.definition.fields.find(field => field.type === 'duration')
   const groups = new Map<string, { label: string; rows: Entry[] }>()
   for (const entry of entries) {
-    const value = groupField ? getValue(groupField, entry.values) : null
+    const raw = groupField ? entryValue(groupField, entry, workspace) : null
+    const value = groupField?.type === 'dateTime' && typeof raw === 'string'
+      ? (view.timeZone ? convertViewTime(raw, view.timeZone) ?? raw : raw).slice(0, 10) : raw
     const key = JSON.stringify(Array.isArray(value) ? [...value].sort() : value)
     const group = groups.get(key)
     if (group) group.rows.push(entry)
-    else groups.set(key, { label: groupField ? displayValue(groupField, value, workspace, view.timeZone) : '', rows: [entry] })
+    else groups.set(key, { label: groupField
+      ? groupField.type === 'dateTime' && !value ? 'Без дати'
+        : displayValue(groupField.type === 'dateTime' ? { ...groupField, type: 'date' } : groupField, value, workspace)
+      : '', rows: [entry] })
   }
   const collapseEnabled = workspace.preferences.collapseGroups
-  const firstVisibleEntry = [...groups].find(([key]) => !collapseEnabled || !collapsed.includes(key))?.[1].rows[0]?.id
+  const visibleEntries = [...groups].flatMap(([key, group]) => collapseEnabled && collapsed.includes(key) ? [] : group.rows)
+  const activeEntryId = visibleEntries.find(entry => entry.id === selectedEntryId)?.id ?? visibleEntries[0]?.id ?? null
+  useLayoutEffect(() => {
+    if (activeEntryId !== selectedEntryId) selectEntry(activeEntryId)
+  }, [activeEntryId, selectedEntryId, selectEntry])
+  const inlineId = inline?.entry?.id ?? (inline ? 'new' : null)
+  useLayoutEffect(() => {
+    if (inlineId) inlineForm.current?.querySelector<HTMLElement>('input, textarea, select')?.focus()
+  }, [inlineId])
+
+  function resize(id: string, width: number, persist = false) {
+    const next = Math.max(96, Math.min(2400, Math.round(width)))
+    setWidths(current => ({ ...current, [id]: next }))
+    if (persist) saveWidth(id, next)
+  }
+
+  function startInline(entry?: Entry) {
+    setError('')
+    setInline({ entry, values: { ...entry?.values } })
+  }
+
+  async function copy(value: Value | undefined, label: string) {
+    try {
+      await navigator.clipboard.writeText(String(value ?? ''))
+      setClipboardStatus(label)
+    } catch { setClipboardStatus('Не вдалося скопіювати') }
+  }
+
+  function renderInline() {
+    if (!inline) return null
+    return <tr className="inline-edit-row"><td colSpan={columns.length + 1}>
+      <form ref={inlineForm} className="inline-record-form" onSubmit={async event => {
+        event.preventDefault()
+        if (saving) return
+        setSaving(true)
+        setError('')
+        try {
+          const saved = await saveInline(inline.values, inline.entry)
+          selectEntry(saved.id)
+          setInline(null)
+        } catch (issue) { setError((issue as Error).message) }
+        finally { setSaving(false) }
+      }}>
+        <ErrorNotice error={error} />
+        <fieldset className="inline-fields" disabled={saving}>
+          {entity.definition.fields.filter(field => field.type !== 'duration' && field.type !== 'taskDuration').map(field =>
+            <div key={field.id} className="field-label" data-type={field.type}>
+              {field.type !== 'boolean' && <span>{field.name}{field.required && ' *'}</span>}
+              <ValueInput field={field} workspace={workspace} value={inline.values[field.id]}
+                onChange={value => setInline(current => current && ({ ...current, values: { ...current.values, [field.id]: value } }))} />
+            </div>)}
+        </fieldset>
+        <div className="inline-actions">
+          <button type="button" className="button outline small" disabled={saving} onClick={() => setInline(null)}>Скасувати</button>
+          <button type="submit" className="button primary small" disabled={saving}>{saving ? 'Збереження…' : 'Зберегти в рядку'}</button>
+        </div>
+      </form>
+    </td></tr>
+  }
 
   function renderRow(entry: Entry) {
     const actions = workspace.preferences.buttons ? entity.definition.buttons : []
-    const selected = selectedEntryId === entry.id
-    return <tr key={entry.id} data-record-row data-selected={selected || undefined} aria-current={selected || undefined}
-      tabIndex={entry.id === (selectedEntryId ?? firstVisibleEntry) ? 0 : -1}
+    const selected = activeEntryId === entry.id
+    return <Fragment key={entry.id}><tr data-record-row data-selected={selected || undefined} aria-current={selected || undefined}
+      tabIndex={selected ? 0 : -1}
       onFocus={() => selectEntry(entry.id)}
+      onDoubleClick={event => {
+        if (event.target instanceof Element && !event.target.closest('button, a, .row-menu')) edit(entry)
+      }}
       onClick={event => {
         selectEntry(entry.id)
         if (event.target instanceof Element && !event.target.closest('button, a')) event.currentTarget.focus()
-      }}
-      onKeyDown={event => {
-        if (!workspace.preferences.shortcuts || event.target !== event.currentTarget) return
-        const action = findShortcut(workspace.preferences.shortcutBindings, event.nativeEvent)
-        if (action !== 'next' && action !== 'previous') return
-        event.preventDefault()
-        const rows = [...(event.currentTarget.closest('table')?.querySelectorAll<HTMLTableRowElement>('tr[data-record-row]') ?? [])]
-        rows[rows.indexOf(event.currentTarget) + (action === 'next' ? 1 : -1)]?.focus()
       }}>
       {columns.map(field => <td key={field.id} data-type={field.type} data-label={field.name}
       data-title={field.id === entity.definition.titleFieldId || undefined}>
       <Cell field={field} entry={entry} entity={entity} workspace={workspace} edit={edit} timeZone={view.timeZone} />
     </td>)}
       <td className="row-tools">
+        <button className="button icon ghost row-menu-trigger" type="button" aria-label="Редагувати в рядку" title="Редагувати в рядку"
+          disabled={!!inline} onClick={() => startInline(entry)}><Pencil size={15} /></button>
         <button className="button icon ghost row-menu-trigger" title="Дії запису" aria-label="Дії запису"
           aria-expanded={menu?.id === entry.id} onClick={event => {
             const { right, top, bottom } = event.currentTarget.getBoundingClientRect()
@@ -93,20 +170,52 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
             style={{ right: Math.max(8, innerWidth - menu.x), ...(innerHeight - menu.bottom < 225
               ? { bottom: innerHeight - menu.top + 2 } : { top: menu.bottom + 2 }) }}>
             <button onClick={() => { setMenu(null); edit(entry) }}>Редагувати</button>
+            {entity.id === 'tasks' && entry.values.code != null && <button onClick={() => {
+              setMenu(null); void copy(entry.values.code, 'Номер задачі скопійовано')
+            }}><Copy size={14} /> Копіювати номер задачі</button>}
+            {entity.id === 'tasks' && entry.values.description && <button onClick={() => {
+              setMenu(null); void copy(entry.values.description, 'Опис задачі скопійовано')
+            }}><Copy size={14} /> Копіювати опис задачі</button>}
             {actions.map(button => <button key={button.id} disabled={busy} onClick={() => { setMenu(null); runButton(entry, button) }}>
               <Zap size={14} /> {button.name}</button>)}
           </div>
         </>, document.body)}
       </td>
-    </tr>
+    </tr>{inline?.entry?.id === entry.id && renderInline()}</Fragment>
   }
 
   return <>
     <div className="table-scroll">
-      <table>
+      <table ref={tableRef} style={{ minWidth: columns.reduce((sum, field) => sum + (widths[field.id] ?? defaultColumnWidth(field)), 84) }}>
+        <colgroup>{columns.map(field => <col key={field.id} style={{ width: widths[field.id] ?? defaultColumnWidth(field) }} />)}<col style={{ width: 84 }} /></colgroup>
         <thead><tr>{columns.map(field => <th key={field.id} scope="col">
           {field.name}{view.sortBy === field.id && (view.descending ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
+          <div className="column-resize" role="separator" aria-orientation="vertical" aria-label={'Ширина колонки ' + field.name}
+            aria-valuemin={96} aria-valuenow={widths[field.id] ?? defaultColumnWidth(field)} tabIndex={0}
+            onPointerDown={event => {
+              if (event.button !== 0) return
+              const header = event.currentTarget.parentElement!
+              drag.current = { x: event.clientX, width: header.getBoundingClientRect().width }
+              event.currentTarget.setPointerCapture(event.pointerId)
+            }} onPointerMove={event => {
+              if (drag.current) resize(field.id, drag.current.width + event.clientX - drag.current.x)
+            }} onPointerUp={event => {
+              if (drag.current && event.clientX !== drag.current.x)
+                resize(field.id, drag.current.width + event.clientX - drag.current.x, true)
+            }} onLostPointerCapture={() => { drag.current = null }}
+            onKeyDown={event => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+              event.preventDefault()
+              resize(field.id, event.currentTarget.parentElement!.getBoundingClientRect().width + (event.key === 'ArrowRight' ? 16 : -16), true)
+            }} />
         </th>)}<th scope="col" className="row-tools"><span className="sr-only">Дії</span></th></tr></thead>
+        {entity.id === 'journal' && <tbody>
+          {inline && !inline.entry ? renderInline() : <tr className="inline-add-row"><td colSpan={columns.length + 1}>
+            <button type="button" className="button ghost small" disabled={!!inline} onClick={() => startInline()}>
+              <Plus size={16} /> Додати запис у таблиці
+            </button>
+          </td></tr>}
+        </tbody>}
         {[...groups].map(([key, group]) => {
           const closed = workspace.preferences.collapseGroups && collapsed.includes(key)
           const total = durationField ? group.rows.reduce((sum, entry) => sum + Number(getValue(durationField, entry.values) ?? 0), 0) : 0
@@ -120,7 +229,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
                   }}>
                   {closed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}</button>}
                 <strong>{group.label}</strong><span className="count">{group.rows.length}</span>
-                {durationField && workspace.preferences.totals && <span className="muted push-right">{durationText(total)}</span>}
+                {durationField && workspace.preferences.totals && <span className="muted push-right">{durationText(total, workspace.preferences.durationFormat)}</span>}
               </div>
             </th></tr>}
             {!closed && group.rows.map(renderRow)}
@@ -128,11 +237,12 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
         })}
       </table>
     </div>
+    <span className="sr-only" role="status">{clipboardStatus}</span>
     {!entries.length && <div className="empty-state">
       <div className="empty-icon">{allCount ? <SearchX size={25} /> : <EntityIcon name={entity.definition.icon} size={26} />}</div>
       <h3>{allCount ? 'Збігів немає' : 'Записів поки немає'}</h3>
       <p>{allCount ? 'Змініть фільтри або пошуковий запит.' : 'Створіть перший запис у цій сутності.'}</p>
-      {!allCount && <button className="button outline" onClick={create}><Plus size={16} /> Додати запис</button>}
+      {!allCount && entity.id !== 'journal' && <button className="button outline" onClick={create}><Plus size={16} /> Додати запис</button>}
     </div>}
   </>
 }

@@ -7,7 +7,7 @@ import type { ShortcutBindings } from './shortcuts'
 export const fieldTypes = {
   text: 'Короткий текст', longText: 'Довгий текст', number: 'Число', boolean: 'Прапорець',
   date: 'Дата', dateTime: 'Дата й час', select: 'Вибір зі списку', relation: 'Зв’язок',
-  multiRelation: 'Кілька зв’язків', url: 'Посилання', duration: 'Тривалість',
+  multiRelation: 'Кілька зв’язків', url: 'Посилання', duration: 'Тривалість', taskDuration: 'Сума часу за задачею',
 } as const
 export type FieldType = keyof typeof fieldTypes
 export type Value = string | number | boolean | string[] | null
@@ -40,14 +40,20 @@ export const preferenceLabels = {
 } as const
 export type Preferences = Record<keyof typeof preferenceLabels, boolean> & {
   use12HourClock: boolean; appearance?: Appearance | null; shortcutBindings?: ShortcutBindings | null
+  compactWidth?: boolean; columnWidths?: Record<string, Record<string, number>> | null
+  durationFormat?: DurationFormat
 }
+export const durationFormats = { decimal: '1.5', words: '1 година 30 хв', combined: '1 година 30 хв (1.5)' } as const
+export type DurationFormat = keyof typeof durationFormats
 export type Workspace = { entities: Entity[]; records: Entry[]; preferences: Preferences }
 
-export async function request<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function request<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, extraHeaders?: HeadersInit): Promise<T> {
+  const headers = new Headers(extraHeaders)
+  if (body !== undefined) headers.set('Content-Type', 'application/json')
   const response = await fetch('/api' + path, {
     method,
     signal,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!response.ok) {
@@ -65,7 +71,7 @@ export function freshEntity(): Entity {
     id: newId(), version: 0,
     definition: {
       name: '', singular: '', icon: 'folder', titleFieldId: 'title',
-      fields: [{ id: 'title', name: 'Назва', type: 'text', required: true }],
+      fields: [{ id: 'title', name: 'Назва', type: 'text' }],
       views: [{ id: 'all', name: 'Усі записи', columns: ['title'] }], buttons: [],
     },
   }
@@ -73,10 +79,11 @@ export function freshEntity(): Entity {
 
 export const iconLabels = { journal: 'Книга', tasks: 'Задачі', folder: 'Папка', people: 'Люди', tag: 'Мітка', calendar: 'Календар' }
 
-const pragueTime = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Europe/Prague', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-})
-export const localNow = (instant = new Date()) => pragueTime.format(instant).replace(' ', 'T')
+export function localNow(instant = new Date()) {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return String(instant.getFullYear()).padStart(4, '0') + '-' + pad(instant.getMonth() + 1) + '-' + pad(instant.getDate()) +
+    'T' + pad(instant.getHours()) + ':' + pad(instant.getMinutes())
+}
 export const today = (instant?: Date) => localNow(instant).slice(0, 10)
 export function getValue(field: Field, values: Values): Value {
   if (field.type !== 'duration') return values[field.id] ?? (field.type === 'boolean' ? false : null)
@@ -87,8 +94,39 @@ export function getValue(field: Field, values: Values): Value {
   return Number.isFinite(minutes) && minutes >= 0 ? minutes : null
 }
 
-export function durationText(minutes: number) {
-  return minutes < 60 ? minutes + ' хв' : Math.floor(minutes / 60) + ' год ' + (minutes % 60 ? minutes % 60 + ' хв' : '')
+const taskDurationCache = new WeakMap<Workspace, Map<string, number>>()
+
+function taskDurations(workspace: Workspace) {
+  const cached = taskDurationCache.get(workspace)
+  if (cached) return cached
+  const journal = workspace.entities.find(entity => entity.id === 'journal')
+  const link = journal?.definition.fields.find(item => item.id === 'task' && item.type === 'relation' && item.targetEntityId === 'tasks')
+  const duration = journal?.definition.fields.find(item => item.id === 'duration' && item.type === 'duration')
+  const totals = new Map<string, number>()
+  if (link && duration) {
+    for (const row of workspace.records) {
+      const task = row.values[link.id]
+      if (row.entityId !== journal?.id || typeof task !== 'string') continue
+      totals.set(task, (totals.get(task) ?? 0) + Number(getValue(duration, row.values) ?? 0))
+    }
+  }
+  taskDurationCache.set(workspace, totals)
+  return totals
+}
+
+export function entryValue(field: Field, entry: Entry, workspace: Workspace): Value {
+  return field.type === 'taskDuration' ? taskDurations(workspace).get(entry.id) ?? 0 : getValue(field, entry.values)
+}
+
+export function durationText(minutes: number, format: DurationFormat = 'words') {
+  const decimal = String(Number((minutes / 60).toFixed(2)))
+  if (format === 'decimal') return decimal
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  const plural = new Intl.PluralRules('uk').select(hours)
+  const unit = plural === 'one' ? 'година' : plural === 'few' ? 'години' : 'годин'
+  const words = hours ? hours + ' ' + unit + (rest ? ' ' + rest + ' хв' : '') : rest + ' хв'
+  return format === 'combined' ? words + ' (' + decimal + ')' : words
 }
 
 export function entryTitle(entry: Entry, workspace: Workspace) {
@@ -100,7 +138,7 @@ export function entryTitle(entry: Entry, workspace: Workspace) {
 export function displayValue(field: Field, value: Value, workspace: Workspace, timeZone?: ViewTimeZone | null): string {
   if (isBlank(value)) return '—'
   if (field.type === 'boolean') return value ? 'Позначено' : 'Без позначки'
-  if (field.type === 'duration') return durationText(Number(value)).trim()
+  if (field.type === 'duration' || field.type === 'taskDuration') return durationText(Number(value), workspace.preferences.durationFormat)
   if (field.type === 'date' || field.type === 'dateTime') {
     const local = field.type === 'dateTime' && timeZone ? convertViewTime(String(value), timeZone) : String(value)
     if (local === null) return 'Час не конвертовано'
@@ -119,14 +157,14 @@ export function displayValue(field: Field, value: Value, workspace: Workspace, t
 export function operatorOptions(type: FieldType): Operator[] {
   const result: Operator[] = type === 'multiRelation' ? ['includes'] : ['eq', 'neq']
   if (type === 'text' || type === 'longText' || type === 'url') result.push('contains')
-  if (type === 'number' || type === 'duration' || type === 'date' || type === 'dateTime') result.push('gt', 'lt')
+  if (type === 'number' || type === 'duration' || type === 'taskDuration' || type === 'date' || type === 'dateTime') result.push('gt', 'lt')
   if (type === 'date' || type === 'dateTime') result.push('today')
   return [...result, 'empty', 'notEmpty']
 }
 export const needsFilterValue = (operator: Operator) => !['empty', 'notEmpty', 'today'].includes(operator)
 export function filterField(field: Field, operator: Operator): Field {
   if (operator === 'contains') return { ...field, type: 'text' }
-  if (field.type === 'duration') return { ...field, type: 'number' }
+  if (field.type === 'duration' || field.type === 'taskDuration') return { ...field, type: 'number' }
   if (field.type === 'multiRelation') return { ...field, type: 'relation' }
   return field
 }
@@ -153,16 +191,16 @@ export function selectEntries(entity: Entity, view: View, search: string, worksp
     if (entry.entityId !== entity.id) return false
     const filters = (view.filters ?? []).map(filter => {
       const field = byId.get(filter.fieldId)
-      return field ? matches(getValue(field, entry.values), filter, localDate) : false
+      return field ? matches(entryValue(field, entry, workspace), filter, localDate) : false
     })
     if (filters.length && !(view.matchAny ? filters.some(Boolean) : filters.every(Boolean))) return false
     return !query || fields.some(field =>
-      displayValue(field, getValue(field, entry.values), workspace, view.timeZone).toLocaleLowerCase('uk').includes(query))
+      displayValue(field, entryValue(field, entry, workspace), workspace, view.timeZone).toLocaleLowerCase('uk').includes(query))
   })
   const sort = view.sortBy ? byId.get(view.sortBy) : undefined
   if (sort) entries.sort((left, right) => {
-    const a = getValue(sort, left.values)
-    const b = getValue(sort, right.values)
+    const a = entryValue(sort, left, workspace)
+    const b = entryValue(sort, right, workspace)
     if (isBlank(a)) return isBlank(b) ? 0 : 1
     if (isBlank(b)) return -1
     const compare = typeof a === 'number' && typeof b === 'number' ? a - b :

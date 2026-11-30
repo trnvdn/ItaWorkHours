@@ -21,7 +21,7 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
     {
         var credentials = loadCredentials();
         if (!credentials.Configured)
-            throw new WorkspaceException("Заповніть ITA_LOGIN і ITA_PASSWORD у .env та повторіть пошук.", 503);
+            throw new WorkspaceException("Вкажіть логін і пароль у Налаштуваннях → Інтеграція ITA та повторіть пошук.", 503);
 
         using var client = factory.CreateClient("ITA");
         try
@@ -130,7 +130,7 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
     }
 
     private static WorkspaceException LoginFailed() =>
-        new("ITA відхилила вхід. Перевірте ITA_LOGIN і ITA_PASSWORD у .env та повторіть пошук.", 502);
+        new("ITA відхилила вхід. Перевірте логін і пароль у Налаштуваннях → Інтеграція ITA та повторіть пошук.", 502);
     private static WorkspaceException UnexpectedResponse() => new("ITA повернула неочікувану відповідь.", 502);
     public void Dispose() => loginLock.Dispose();
 

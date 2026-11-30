@@ -21,25 +21,29 @@ export function formatDateInput(value: string, use12HourClock = false) {
 }
 
 export function parseDateInput(value: string, withTime: boolean, use12HourClock = false) {
-  const match = /^(\d{2})\.(\d{2})\.(\d{4})(?: (.+))?$/.exec(value)
+  const match = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})(?:\s+(.+))?$/.exec(value.trim())
   if (!match || (!withTime && match[4])) return null
   const [, day, month, year, time = ''] = match
-  const date = year + '-' + month + '-' + day
+  const date = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0')
   let clock = '00:00'
-  if (withTime && use12HourClock) {
-    const parts = /^(0?[1-9]|1[0-2]):(\d{2})\s+(AM|PM)$/i.exec(time)
+  if (withTime && use12HourClock && /[ap]m$/i.test(time)) {
+    const parts = /^(0?[1-9]|1[0-2]):(\d{2})\s*(AM|PM)$/i.exec(time)
     if (!parts) return null
     const hours = Number(parts[1]) % 12 + (parts[3].toUpperCase() === 'PM' ? 12 : 0)
     clock = String(hours).padStart(2, '0') + ':' + parts[2]
   } else if (withTime) {
-    clock = time
+    const parts = /^(\d{1,2}):(\d{2})$/.exec(time)
+    if (!parts) return null
+    clock = parts[1].padStart(2, '0') + ':' + parts[2]
   }
   const dateTime = date + 'T' + clock
   return wallTime(dateTime) === null ? null : withTime ? dateTime : date
 }
 
-export function parseDuration(value: string) {
-  const text = value.trim().toLocaleLowerCase('uk')
+export function parseDuration(value: string, decimalHours = false) {
+  const text = value.trim().toLocaleLowerCase('uk').replace(/\s+\(\d+(?:[.,]\d+)?\)$/, '')
+  if (/^\d+[.,]\d+$/.test(text) || (decimalHours && /^\d+$/.test(text)))
+    return durationMinutes(0, Math.round(Number(text.replace(',', '.')) * 60))
   const clock = text.match(/^(\d+):([0-5]\d)$/)
   if (clock) return durationMinutes(Number(clock[1]), Number(clock[2]))
   const units = text.match(/^(?:(\d+)\s*(?:год(?:ина|ини|ин)?\.?|h)\s*)?(?:(\d+)\s*(?:хв(?:илина|илини|илин)?\.?|m))?$/)

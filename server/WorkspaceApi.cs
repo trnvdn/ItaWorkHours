@@ -33,10 +33,37 @@ internal static class WorkspaceApi
         {
             ValidateAppearance(preferences.Appearance);
             ValidateShortcutBindings(preferences.ShortcutBindings);
+            Require(preferences.DurationFormat is "decimal" or "words" or "combined", "Виберіть формат тривалості.");
+            await using var transaction = await db.Database.BeginTransactionAsync();
             var row = await db.Preferences.SingleAsync();
+            var stored = WorkspaceJson.Read<WorkspacePreferences>(row.Settings);
+            preferences = preferences with { CompactWidth = stored.CompactWidth, ColumnWidths = stored.ColumnWidths };
             row.Settings = WorkspaceJson.Write(preferences);
             await db.SaveChangesAsync();
+            await transaction.CommitAsync();
             return Results.Ok(preferences);
+        });
+
+        api.MapPut("/preferences/table-layout", async (TableLayoutInput input, WorkspaceDb db) =>
+        {
+            Require(input.CompactWidth != null || (input.ViewKey is { Length: > 0 and <= 250 } &&
+                input.FieldId is { Length: > 0 and <= 120 } && input.Width is >= 96 and <= 2400),
+                "Перевірте ширину колонки.");
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var row = await db.Preferences.SingleAsync();
+            var current = WorkspaceJson.Read<WorkspacePreferences>(row.Settings);
+            if (input.CompactWidth is bool compact) current = current with { CompactWidth = compact };
+            else
+            {
+                var widths = current.ColumnWidths ?? [];
+                if (!widths.TryGetValue(input.ViewKey!, out var columns)) widths[input.ViewKey!] = columns = [];
+                columns[input.FieldId!] = input.Width!.Value;
+                current = current with { ColumnWidths = widths };
+            }
+            row.Settings = WorkspaceJson.Write(current);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return Results.NoContent();
         });
 
         api.MapPut("/preferences/clock", async (ClockPreference input, WorkspaceDb db) =>

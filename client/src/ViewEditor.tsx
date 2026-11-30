@@ -25,9 +25,10 @@ export function ViewEditor({ view, change, fields, workspace }: {
     {(timeZone || fields.some(field => field.type === 'dateTime')) && <section className="editor-section">
       <h3>Часові пояси</h3>
       <label className="checkbox-label">
-        <input type="checkbox" checked={!!timeZone} onChange={event => change({
-          ...view, timeZone: event.target.checked ? { source: 'Europe/Prague', target: 'Europe/Kyiv' } : null,
-        })} /> Переводити час у цьому поданні
+        <input type="checkbox" checked={!!timeZone} onChange={event => {
+          const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+          change({ ...view, timeZone: event.target.checked ? { source: localZone, target: localZone } : null })
+        }} /> Переводити час у цьому поданні
       </label>
       {timeZone && <div className="view-zone-fields">
         <div className="field-label"><span>Вихідний часовий пояс</span>

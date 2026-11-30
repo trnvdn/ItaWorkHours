@@ -45,7 +45,7 @@ internal static class WorkspaceRules
             "Вкажіть кольори у форматі #RRGGBB.");
     }
     private static readonly string[] Types =
-        ["text", "longText", "number", "boolean", "date", "dateTime", "select", "relation", "multiRelation", "url", "duration"];
+        ["text", "longText", "number", "boolean", "date", "dateTime", "select", "relation", "multiRelation", "url", "duration", "taskDuration"];
     private static readonly string[] Icons = ["journal", "tasks", "folder", "people", "tag", "calendar"];
 
     public static void Require(bool condition, string message, int status = 400)
@@ -75,7 +75,7 @@ internal static class WorkspaceRules
 
         var fields = definition.Fields.ToDictionary(field => field.Id);
         Require(definition.TitleFieldId is not null && fields.TryGetValue(definition.TitleFieldId, out var title) &&
-            title.Type is "text" or "longText" && title.Required, "Полем назви має бути обов’язкове текстове поле.");
+            title.Type is "text" or "longText", "Полем назви має бути текстове поле.");
 
         foreach (var field in definition.Fields)
         {
@@ -89,6 +89,8 @@ internal static class WorkspaceRules
             if (field.Type is "relation" or "multiRelation")
                 Require(field.TargetEntityId is not null && entities.ContainsKey(field.TargetEntityId),
                     $"Виберіть цільову сутність для поля «{field.Name}».");
+            if (field.Type == "taskDuration")
+                Require(!field.Required, $"Поле «{field.Name}» обчислюється автоматично.");
             if (field.Type == "duration")
                 Require(!field.Required && field.StartFieldId is not null && field.EndFieldId is not null &&
                     field.StartFieldId != field.EndFieldId &&
@@ -120,7 +122,7 @@ internal static class WorkspaceRules
 
                 var effectiveField = field.Type switch
                 {
-                    "duration" => field with { Type = "number" },
+                    "duration" or "taskDuration" => field with { Type = "number" },
                     "multiRelation" => field with { Type = "relation" },
                     _ => field
                 };
@@ -128,7 +130,7 @@ internal static class WorkspaceRules
                 var validOperator = field.Type == "multiRelation" ? op == "includes"
                     : op is "eq" or "neq" ||
                       (op == "contains" && field.Type is "text" or "longText" or "url") ||
-                      (op is "gt" or "lt" && field.Type is "number" or "duration" or "date" or "dateTime");
+                      (op is "gt" or "lt" && field.Type is "number" or "duration" or "taskDuration" or "date" or "dateTime");
 
                 if (op == "contains")
                     Require(!Blank(filter.Value) && filter.Value!.Value.ValueKind == JsonValueKind.String,
@@ -154,7 +156,7 @@ internal static class WorkspaceRules
             foreach (var assignment in button.Assignments)
             {
                 var field = target.Fields.FirstOrDefault(x => x.Id == assignment.FieldId);
-                if (field is null || field.Type == "duration")
+                if (field is null || field.Type is "duration" or "taskDuration")
                     throw new WorkspaceException($"Перевірте поле призначення кнопки «{button.Name}».");
 
                 var valid = assignment.Source switch
@@ -210,12 +212,14 @@ internal static class WorkspaceRules
     public static Dictionary<string, JsonElement> ValidateValues(EntityDefinition definition,
         Dictionary<string, JsonElement> values, IReadOnlyDictionary<string, RecordDto> records)
     {
-        var known = definition.Fields.Where(field => field.Type != "duration").Select(field => field.Id).ToHashSet();
+        var known = definition.Fields.Where(field => field.Type is not ("duration" or "taskDuration")).Select(field => field.Id).ToHashSet();
         Require(values.Keys.All(known.Contains), "Запис містить невідоме або обчислюване поле.");
         var normalized = new Dictionary<string, JsonElement>();
         foreach (var field in definition.Fields)
         {
-            if (field.Type == "duration") continue;
+            if (field.Type == "taskDuration")
+                Require(!field.Required, $"Поле «{field.Name}» обчислюється автоматично.");
+            if (field.Type is "duration" or "taskDuration") continue;
             var value = values.GetValueOrDefault(field.Id);
             if (field.Type == "boolean" && Blank(value)) value = WorkspaceJson.Element(false);
             if (Blank(value))

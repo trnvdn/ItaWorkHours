@@ -82,7 +82,7 @@ export function SchemaEditor({ entity, workspace, close, save }: {
           </div>
           <label>Поле назви запису<select required value={definition.titleFieldId} onChange={event => {
             const titleFieldId = event.target.value
-            setDefinition({ ...definition, titleFieldId, fields: definition.fields.map(field => field.id === titleFieldId ? { ...field, required: true } : field) })
+            setDefinition({ ...definition, titleFieldId })
           }}>
             {definition.fields.filter(field => field.type === 'text' || field.type === 'longText').map(field =>
               <option key={field.id} value={field.id}>{field.name}</option>)}
@@ -109,7 +109,7 @@ export function SchemaEditor({ entity, workspace, close, save }: {
                     <label>Назва поля<input required maxLength={120} value={field.name} onChange={event => changeField(field.id, { name: event.target.value })} /></label>
                     <label>Тип поля<select value={field.type} onChange={event => {
                       const type = event.target.value as FieldType
-                      changeField(field.id, { type, required: type === 'duration' ? false : field.required,
+                      changeField(field.id, { type, required: type === 'duration' || type === 'taskDuration' ? false : field.required,
                         options: null, targetEntityId: null, startFieldId: null, endFieldId: null })
                     }}>
                       {Object.entries(fieldTypes).filter(([type]) => !isTitle || type === 'text' || type === 'longText')
@@ -132,8 +132,8 @@ export function SchemaEditor({ entity, workspace, close, save }: {
                     </select></label>
                   </div>}
                   <div className="section-heading">
-                    {field.type !== 'duration' && field.type !== 'boolean' && <label className="checkbox-label">
-                      <input type="checkbox" checked={!!field.required} disabled={isTitle}
+                    {field.type !== 'duration' && field.type !== 'taskDuration' && field.type !== 'boolean' && <label className="checkbox-label">
+                      <input type="checkbox" checked={!!field.required}
                         onChange={event => changeField(field.id, { required: event.target.checked })} /> Обов’язкове поле</label>}
                     {!isTitle && <button className="button ghost small danger push-right" type="button" onClick={() => removeField(field.id)}><Trash2 size={15} /> Прибрати поле</button>}
                   </div>

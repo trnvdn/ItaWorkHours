@@ -53,7 +53,10 @@ public record ButtonDefinition(string Id, string Name, string Action, string? Ta
 public record Assignment(string FieldId, string Source, JsonElement? Value = null);
 public record WorkspacePreferences(bool Search = true, bool Totals = true, bool Buttons = true,
     bool Shortcuts = true, bool CollapseGroups = true, bool Duplicate = true, bool Use12HourClock = false,
-    AppearancePreference? Appearance = null, Dictionary<string, string[]>? ShortcutBindings = null);
+    AppearancePreference? Appearance = null, Dictionary<string, string[]>? ShortcutBindings = null,
+    bool CompactWidth = false, Dictionary<string, Dictionary<string, int>>? ColumnWidths = null,
+    string DurationFormat = "words");
+public record TableLayoutInput(bool? CompactWidth, string? ViewKey, string? FieldId, int? Width);
 public record AppearancePreference(string Theme, string CustomBase, Dictionary<string, string>? Colors);
 public record ClockPreference(bool Use12HourClock);
 public record EntityDto(string Id, int Version, EntityDefinition Definition);

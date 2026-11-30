@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CalendarDays, CircleCheck, Clock3, Database, Menu, Plus, Search, Settings2, SlidersHorizontal, X, Zap, CircleHelp } from 'lucide-react'
+import { CalendarDays, CircleCheck, Clock3, Database, Menu, Plus, Search, Settings2, SlidersHorizontal, X, Zap, CircleHelp, MoveHorizontal } from 'lucide-react'
 import { EntityIcon, ErrorNotice, Modal } from './components'
 import { RecordEditor } from './RecordEditor'
 import type { Draft } from './RecordEditor'
@@ -8,16 +8,13 @@ import { ViewDialog } from './ViewDialog'
 import { WorkspaceTable } from './WorkspaceTable'
 import { AppearanceEditor } from './AppearanceEditor'
 import { ShortcutEditor } from './ShortcutEditor'
+import { ItaSettingsEditor } from './ItaSettingsEditor'
 import { bindingLabel, canInvokeWhileTyping, defaultBindings, findShortcut } from './shortcuts'
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
-import { durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
-import type { Definition, Entity, Entry, Preferences, SmartButton, Values, View, Workspace } from './model'
+import { durationFormats, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
+import type { Definition, DurationFormat, Entity, Entry, Preferences, SmartButton, Values, View, Workspace } from './model'
 import './App.css'
-
-const displayDate = new Intl.DateTimeFormat('uk-UA', {
-  timeZone: 'Europe/Prague', day: 'numeric', month: 'long', year: 'numeric',
-})
 
 const settingsHelp = {
   appearance: 'Змінює кольори застосунку. Вибери готову тему або налаштуй власну палітру. Наприклад, для темного фону вибери «Графіт».',
@@ -49,7 +46,8 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [clockBusy, setClockBusy] = useState(false)
-  const [tab, setTab] = useState<'general' | 'shortcuts'>('general')
+  const tabs = [['general', 'Загальні'], ['shortcuts', 'Скорочення'], ['ita', 'Інтеграція ITA']] as const
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>('general')
   const formId = useId()
   async function changeClock(use12HourClock: boolean) {
     if (clockBusy || busy) return
@@ -62,29 +60,33 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
     finally { setClockBusy(false) }
   }
   return <Modal title="Налаштування" close={() => { if (!busy && !clockBusy) close() }}>
-    <form onSubmit={async event => {
-      event.preventDefault()
-      if (clockBusy || busy) return
-      setBusy(true)
-      try { await save(values) }
-      catch (issue) { setError((issue as Error).message); setBusy(false) }
-    }}>
       <div className="modal-body editor-stack">
         <div className="editor-tabs" role="tablist" aria-label="Розділи налаштувань">
-          {([['general', 'Загальні'], ['shortcuts', 'Скорочення']] as const).map(([id, label]) =>
+          {tabs.map(([id, label], index) =>
             <button type="button" role="tab" key={id} id={formId + '-' + id}
+              disabled={busy || clockBusy}
               className={tab === id ? 'selected' : undefined} tabIndex={tab === id ? 0 : -1}
               aria-selected={tab === id} aria-controls={formId + '-panel'} onClick={() => setTab(id)}
               onKeyDown={event => {
                 if (event.code !== 'ArrowLeft' && event.code !== 'ArrowRight') return
                 event.preventDefault()
-                const next = id === 'general' ? 'shortcuts' : 'general'
+                const offset = event.code === 'ArrowRight' ? 1 : -1
+                const next = tabs[(index + offset + tabs.length) % tabs.length][0]
                 setTab(next)
                 document.getElementById(formId + '-' + next)?.focus()
               }}>{label}</button>)}
         </div>
         <ErrorNotice error={error} />
         <div className="editor-stack" role="tabpanel" id={formId + '-panel'} aria-labelledby={formId + '-' + tab}>
+        {tab === 'ita' ? <ItaSettingsEditor help={<SettingsHelp label="Інтеграція ITA"
+          text="Дозволяє шукати задачі у зовнішній ITA. Наприклад, введи код задачі у формі й скористайся пошуком в ITA." />} /> :
+        <form id={formId} className="editor-stack" onSubmit={async event => {
+          event.preventDefault()
+          if (clockBusy || busy) return
+          setBusy(true)
+          try { await save(values) }
+          catch (issue) { setError((issue as Error).message); setBusy(false) }
+        }}>
         {tab === 'general' ? <>
         <AppearanceEditor value={values.appearance ?? defaultAppearance}
           help={<SettingsHelp label="Оформлення" text={settingsHelp.appearance} />}
@@ -101,6 +103,19 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
               onChange={() => void changeClock(false)} /> 24 години</label>
           </div>
         </fieldset>
+        <div className="field-label">
+          <div className="preference-row">
+            <label htmlFor={formId + '-duration'}>Формат тривалості</label>
+            <SettingsHelp label="Формат тривалості"
+              text="Змінює відображення тривалості в записах і підсумках. Наприклад, 90 хвилин можна показати як 1.5 або як 1 година 30 хв." />
+          </div>
+          <select id={formId + '-duration'} value={values.durationFormat ?? 'words'} onChange={event => {
+            const durationFormat = event.target.value as DurationFormat
+            setValues(current => ({ ...current, durationFormat }))
+          }}>
+            {Object.entries(durationFormats).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </div>
         {Object.entries(preferenceLabels).filter(([key]) => key !== 'shortcuts').map(([key, label]) => {
           const field = key as keyof typeof preferenceLabels
           const id = formId + '-' + field
@@ -122,16 +137,17 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
           <ShortcutEditor bindings={values.shortcutBindings}
             change={shortcutBindings => setValues(current => ({ ...current, shortcutBindings }))} />
         </>}
+        </form>}
         </div>
       </div>
-      <footer className="modal-footer"><button className="button outline" type="button" disabled={busy || clockBusy} onClick={close}>Скасувати</button>
-        <button type="submit" className="button primary" disabled={busy || clockBusy}>{busy ? 'Збереження…' : 'Зберегти'}</button></footer>
-    </form>
+      <footer className="modal-footer"><button className="button outline" type="button" disabled={busy || clockBusy}
+        onClick={close}>{tab === 'ita' ? 'Закрити' : 'Скасувати'}</button>
+        {tab !== 'ita' && <button type="submit" form={formId} className="button primary" disabled={busy || clockBusy}>{busy ? 'Збереження…' : 'Зберегти'}</button>}</footer>
   </Modal>
 }
 
-function ViewSummary({ entity, records, filtered, view }: {
-  entity: Entity; records: Entry[]; filtered: Entry[]; view: View
+function ViewSummary({ entity, records, filtered, view, durationFormat }: {
+  entity: Entity; records: Entry[]; filtered: Entry[]; view: View; durationFormat?: DurationFormat
 }) {
   const duration = entity.definition.fields.find(field => field.type === 'duration')
   const minutes = duration ? filtered.reduce((sum, entry) => sum + Number(getValue(duration, entry.values) ?? 0), 0) : 0
@@ -145,7 +161,7 @@ function ViewSummary({ entity, records, filtered, view }: {
     <div className="summary-item"><p>У поданні</p><strong>{filtered.length}</strong></div>
     <div className="summary-item summary-total">
       <p>{duration ? 'Загальна тривалість' : group ? 'Групи в поданні' : 'Збережені подання'}</p>
-      <strong>{duration ? durationText(minutes) : group ? groups : entity.definition.views.length}</strong>
+      <strong>{duration ? durationText(minutes, durationFormat) : group ? groups : entity.definition.views.length}</strong>
     </div>
   </div>
 }
@@ -157,6 +173,7 @@ export default function App() {
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const searchInput = useRef<HTMLInputElement>(null)
+  const recordsTable = useRef<HTMLTableElement>(null)
   const [schema, setSchema] = useState<Entity | null>(null)
   const [viewDraft, setViewDraft] = useState<{ view: View; existing: boolean } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -194,6 +211,11 @@ export default function App() {
   const filtered = workspace && entity && view
     ? selectEntries(entity, view, workspace.preferences.search ? search : '', workspace, today(instant)) : []
   const selectedEntry = filtered.find(item => item.id === selectedEntryId)
+  const dialogOpen = !!(schema || viewDraft || draft || settings)
+  const compactWidth = workspace?.preferences.compactWidth ?? false
+  useLayoutEffect(() => {
+    if (!dialogOpen) recordsTable.current?.querySelector<HTMLTableRowElement>('tr[data-selected]')?.focus({ preventScroll: true })
+  }, [entity?.id, view?.id, dialogOpen])
 
   function selectEntity(id: string) {
     setEntityId(id)
@@ -211,15 +233,17 @@ export default function App() {
   }
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!workspace?.preferences.shortcuts || event.defaultPrevented || event.repeat) return
+    if (!workspace?.preferences.shortcuts || event.defaultPrevented) return
     const action = findShortcut(workspace.preferences.shortcutBindings, event)
-    if (!action) return
-    const dialogOpen = !!(schema || viewDraft || draft || settings)
+    if (!action || (event.repeat && action !== 'next' && action !== 'previous')) return
     const editing = event.target instanceof HTMLElement && !!event.target.closest('input, textarea, select, [contenteditable]')
 
     if (action === 'save') {
       if (editing && !canInvokeWhileTyping(event)) return
-      const submit = document.querySelector<HTMLButtonElement>('dialog[open] .modal-footer button[type="submit"]')
+      const activeDialog = Array.from(document.querySelectorAll('dialog[open]')).at(-1)
+      const submit = activeDialog
+        ? activeDialog.querySelector<HTMLButtonElement>('.modal-footer button[type="submit"]')
+        : document.activeElement?.closest('.inline-record-form')?.querySelector<HTMLButtonElement>('button[type="submit"]')
       if (submit?.form && !submit.disabled) {
         event.preventDefault()
         submit.form.requestSubmit(submit)
@@ -236,6 +260,16 @@ export default function App() {
     if (editing) return
 
     switch (action) {
+      case 'next':
+      case 'previous': {
+        const rows = Array.from(recordsTable.current?.querySelectorAll<HTMLTableRowElement>('tr[data-record-row]') ?? [])
+        if (!rows.length) break
+        event.preventDefault()
+        const current = rows.findIndex(row => row.hasAttribute('data-selected'))
+        const next = current < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, current + (action === 'next' ? 1 : -1)))
+        rows[next].focus()
+        break
+      }
       case 'edit':
         event.preventDefault()
         if (selectedEntry) edit(selectedEntry)
@@ -305,6 +339,21 @@ export default function App() {
       ...current, records: entry ? current.records.map(row => row.id === saved.id ? saved : row) : [saved, ...current.records],
     }))
     setNotice('Запис збережено')
+    return saved
+  }
+
+  async function saveTableLayout(input: { compactWidth: boolean } | { viewKey: string; fieldId: string; width: number }) {
+    try {
+      await request('/preferences/table-layout', 'PUT', input)
+      setWorkspace(current => {
+        if (!current) return current
+        const preferences = current.preferences
+        return { ...current, preferences: 'compactWidth' in input ? { ...preferences, compactWidth: input.compactWidth }
+          : { ...preferences, columnWidths: { ...preferences.columnWidths,
+            [input.viewKey]: { ...preferences.columnWidths?.[input.viewKey], [input.fieldId]: input.width },
+          } } }
+      })
+    } catch (issue) { setError((issue as Error).message) }
   }
 
   async function runButton(entry: Entry, button: SmartButton) {
@@ -362,9 +411,11 @@ export default function App() {
       <header className="topbar">
         <button className="button icon ghost mobile-toggle" aria-label="Відкрити навігацію" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
         <div className="topbar-title">Робочий простір</div>
-        <div className="top-date"><CalendarDays size={16} /> {displayDate.format(instant)}</div>
+        <div className="top-date"><CalendarDays size={16} /> {instant.toLocaleDateString('uk-UA', {
+          day: 'numeric', month: 'long', year: 'numeric',
+        })}</div>
       </header>
-      <main className="content">
+      <main className={'content' + (compactWidth ? ' compact' : '')}>
         <header className="entity-header">
           <div className="entity-title">
             <h1>{entity.definition.name}</h1>
@@ -379,7 +430,8 @@ export default function App() {
               {view.timeZone && <span className="view-zone-badge" title={view.timeZone.source + ' → ' + view.timeZone.target}>
                 {view.timeZone.target}</span>}
             </div>
-            {workspace.preferences.totals && <ViewSummary entity={entity} records={records} filtered={filtered} view={view} />}
+            {workspace.preferences.totals && <ViewSummary entity={entity} records={records} filtered={filtered} view={view}
+              durationFormat={workspace.preferences.durationFormat} />}
           </div>
           <div className="view-toolbar">
             <nav className="view-nav" aria-label="Подання">
@@ -392,6 +444,9 @@ export default function App() {
               })}><Plus size={17} /></button>
             </nav>
             <div className="view-tools">
+              <button className="button outline small" type="button" aria-pressed={!compactWidth}
+                title="Широка робоча область" onClick={() => void saveTableLayout({ compactWidth: !compactWidth })}>
+                <MoveHorizontal size={15} /> Широка область</button>
               {workspace.preferences.search && <div className="search">
                 <Search size={16} /><input ref={searchInput} aria-label="Пошук записів" placeholder="Пошук" value={search} onChange={event => setSearch(event.target.value)} />
                 {search ? <button className="button icon ghost" aria-label="Очистити пошук" onClick={() => setSearch('')}><X size={14} /></button> :
@@ -406,8 +461,10 @@ export default function App() {
             </div>
           </div>
           <WorkspaceTable key={entity.id + '/' + view.id} entity={entity} view={view} workspace={workspace} entries={filtered} allCount={records.length}
-            selectedEntryId={selectedEntry?.id} selectEntry={setSelectedEntryId}
-            create={() => create()} edit={edit} runButton={(row, button) => void runButton(row, button)} busy={working} />
+            selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable}
+            saveWidth={(fieldId, width) => void saveTableLayout({ viewKey: entity.id + '/' + view.id, fieldId, width })}
+            create={() => create()} edit={edit} saveInline={(values, entry) => saveEntry(entity, values, entry)}
+            runButton={(row, button) => void runButton(row, button)} busy={working} />
           {records.length > 0 && workspace.preferences.buttons && entity.definition.buttons.length > 0 && <footer className="data-footer">
             <span><Zap size={14} /> Дії доступні в меню запису</span></footer>}
         </section>
@@ -426,7 +483,7 @@ export default function App() {
         setViewIds(current => ({ ...current, [entity.id]: remove ? views[0].id : updated.id }))
         setViewDraft(null)
       }} />}
-    {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)}
+    {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)} createTask={saveEntry}
       save={async values => {
         await saveEntry(draft.entity, values, draft.entry)
         if (!draft.entry && draft.entity.id !== entity.id) {

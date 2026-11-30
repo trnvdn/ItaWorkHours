@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Principal;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.FileProviders;
@@ -24,16 +25,44 @@ internal static class Program
             DesktopUpdate.CleanHelper(argument[cleanupPrefix.Length..]);
         args = args.Where(arg => !arg.StartsWith(cleanupPrefix, StringComparison.Ordinal)).ToArray();
         WebApplication? host = null;
+        Mutex? desktopInstance = null;
         try
         {
-            if (string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))
-                throw new WebView2RuntimeNotFoundException();
-
             var userFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ITA WorkHours");
             var project = FindProject();
             var database = project is null ? Path.Combine(userFolder, "workhours.sqlite")
                 : Path.Combine(project, "server", "data", "workhours.sqlite");
             var envFile = Path.Combine(project ?? userFolder, ".env");
+            if (args.FirstOrDefault() == "--worklog-mcp")
+            {
+                try
+                {
+                    if (args.Length > 2) throw new ArgumentException("Usage: --worklog-mcp [database]");
+                    WorklogMcp.Run(args.Length == 2 ? args[1] : database).GetAwaiter().GetResult();
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine(error.Message);
+                    Environment.ExitCode = 1;
+                }
+                return;
+            }
+            using var user = WindowsIdentity.GetCurrent();
+            var instanceName = @"Local\ITAWorkHours-" + user.User!.Value;
+            using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, instanceName + "-activate");
+            var instance = new Mutex(false, instanceName);
+            bool first;
+            try { first = instance.WaitOne(0); }
+            catch (AbandonedMutexException) { first = true; }
+            if (!first)
+            {
+                instance.Dispose();
+                activate.Set();
+                return;
+            }
+            desktopInstance = instance;
+            if (string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))
+                throw new WebView2RuntimeNotFoundException();
             var assets = new EmbeddedFileProvider(typeof(Program).Assembly, typeof(Program).Namespace + ".wwwroot");
             if (!assets.GetFileInfo("index.html").Exists)
                 throw new InvalidOperationException("У збірці відсутні файли інтерфейсу.");
@@ -51,8 +80,17 @@ internal static class Program
             WorkspaceHost.Initialize(host).GetAwaiter().GetResult();
             host.StartAsync().GetAwaiter().GetResult();
 
-            using var window = new WorkspaceWindow(new Uri(host.Urls.Single()), Path.Combine(userFolder, "WebView2"));
-            Application.Run(window);
+            var actualDatabase = Path.GetFullPath(builder.Configuration["DatabaseFile"] ?? database);
+            using var window = new WorkspaceWindow(new Uri(host.Urls.Single()), Path.Combine(userFolder, "WebView2"),
+                Path.Combine(Path.GetDirectoryName(actualDatabase)!, "desktop-close-mode"));
+            _ = window.Handle;
+            var listener = ThreadPool.RegisterWaitForSingleObject(activate, (_, _) =>
+            {
+                try { window.BeginInvoke(window.RestoreWindow); }
+                catch (InvalidOperationException) { /* Window is closing. */ }
+            }, null, Timeout.Infinite, executeOnlyOnce: false);
+            try { Application.Run(window); }
+            finally { listener.Unregister(null); }
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -66,12 +104,24 @@ internal static class Program
         }
         finally
         {
-            if (host is not null)
+            try
             {
-                Task.Run(async () =>
+                if (host is not null)
                 {
-                    await using (host) await host.StopAsync(TimeSpan.FromSeconds(3));
-                }).GetAwaiter().GetResult();
+                    Task.Run(async () =>
+                    {
+                        await using (host) await host.StopAsync(TimeSpan.FromSeconds(3));
+                    }).WaitAsync(TimeSpan.FromSeconds(6)).GetAwaiter().GetResult();
+                }
+            }
+            catch (Exception error) when (error is TimeoutException or OperationCanceledException)
+            {
+                // The network host may still be unwinding an in-flight request.
+            }
+            finally
+            {
+                desktopInstance?.ReleaseMutex();
+                desktopInstance?.Dispose();
             }
         }
     }

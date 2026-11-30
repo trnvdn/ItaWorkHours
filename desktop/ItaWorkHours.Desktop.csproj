@@ -4,7 +4,8 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>ITA WorkHours</AssemblyName>
-    <Version>0.2.0</Version>
+    <ApplicationIcon>workhours.ico</ApplicationIcon>
+    <Version>0.3.0</Version>
     <RootNamespace>ItaWorkHours.Desktop</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

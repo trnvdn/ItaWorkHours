@@ -18,12 +18,29 @@ internal sealed class WorkspaceWindow : Form
     };
     private readonly ReleaseUpdates updates;
     private readonly CancellationTokenSource updateLifetime = new();
+    private readonly NotifyIcon tray;
+    private readonly Icon appIcon;
+    private readonly string closeModePath;
+    private readonly ToolStripMenuItem exitOnClose;
+    private readonly ToolStripMenuItem hideOnClose;
+    private bool minimizeToTray;
+    private bool exiting;
     private bool checkingUpdates;
 
-    public WorkspaceWindow(Uri origin, string dataFolder)
+    public WorkspaceWindow(Uri origin, string dataFolder, string closeModePath)
     {
         this.origin = origin;
         this.dataFolder = dataFolder;
+        this.closeModePath = closeModePath;
+        try { minimizeToTray = File.Exists(closeModePath) && File.ReadAllText(closeModePath) == "tray"; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        appIcon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? (Icon)SystemIcons.Application.Clone();
+        Icon = appIcon;
+        var trayMenu = new ContextMenuStrip();
+        trayMenu.Items.Add("Відкрити ITA WorkHours", null, (_, _) => RestoreWindow());
+        trayMenu.Items.Add("Вийти", null, (_, _) => ExitApplication());
+        tray = new NotifyIcon { Text = "ITA WorkHours", Icon = appIcon, ContextMenuStrip = trayMenu };
+        tray.DoubleClick += (_, _) => RestoreWindow();
         updates = new ReleaseUpdates(updateHttp);
         Text = $"ITA WorkHours {ReleaseUpdates.CurrentLabel}";
         MinimumSize = new Size(760, 560);
@@ -31,6 +48,14 @@ internal sealed class WorkspaceWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
         Controls.Add(browser);
         var menu = new MenuStrip();
+        var app = new ToolStripMenuItem("Застосунок");
+        var closeMode = new ToolStripMenuItem("При закритті вікна");
+        exitOnClose = new ToolStripMenuItem("Завершувати роботу", null, (_, _) => SetCloseMode(false)) { Checked = !minimizeToTray };
+        hideOnClose = new ToolStripMenuItem("Згортати в трей", null, (_, _) => SetCloseMode(true)) { Checked = minimizeToTray };
+        closeMode.DropDownItems.AddRange([exitOnClose, hideOnClose]);
+        app.DropDownItems.Add(closeMode);
+        app.DropDownItems.Add("Вийти", null, (_, _) => ExitApplication());
+        menu.Items.Add(app);
         var help = new ToolStripMenuItem("Довідка");
         help.DropDownItems.Add("Перевірити оновлення…", null, async (_, _) => await CheckUpdates(true));
         help.DropDownItems.Add("Відкрити релізи на GitHub", null, (_, _) => OpenLink(ReleaseUpdates.Releases));
@@ -40,11 +65,62 @@ internal sealed class WorkspaceWindow : Form
         Shown += LoadWorkspace;
     }
 
+    public void RestoreWindow()
+    {
+        if (exiting || IsDisposed) return;
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        tray.Visible = false;
+        Activate();
+    }
+
+    private void ExitApplication()
+    {
+        exiting = true;
+        Close();
+    }
+
+    private void SetCloseMode(bool toTray)
+    {
+        try
+        {
+            File.WriteAllText(closeModePath, toTray ? "tray" : "exit");
+            minimizeToTray = toTray;
+            exitOnClose.Checked = !toTray;
+            hideOnClose.Checked = toTray;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Не вдалося зберегти режим закриття вікна.", Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (!e.Cancel && !exiting && minimizeToTray && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            tray.Visible = true;
+            Hide();
+        }
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         updateLifetime.Cancel();
         updateLifetime.Dispose();
+        tray.Visible = false;
+        tray.ContextMenuStrip?.Dispose();
+        tray.Dispose();
         base.OnFormClosed(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) appIcon?.Dispose();
     }
 
     private async void LoadWorkspace(object? sender, EventArgs args)
@@ -57,6 +133,7 @@ internal sealed class WorkspaceWindow : Form
             if (IsDisposed) return;
             var web = browser.CoreWebView2;
             web.Settings.IsStatusBarEnabled = false;
+            web.Settings.IsPasswordAutosaveEnabled = false;
             web.Settings.AreBrowserAcceleratorKeysEnabled = false;
             web.NavigationStarting += (_, navigation) =>
             {
@@ -77,7 +154,7 @@ internal sealed class WorkspaceWindow : Form
             if (IsDisposed) return;
             MessageBox.Show(this, "Не вдалося відкрити вікно ITA WorkHours.\n\n" + error.Message,
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            Close();
+            ExitApplication();
         }
     }
 
@@ -89,7 +166,7 @@ internal sealed class WorkspaceWindow : Form
         try
         {
             var result = await updates.Check(cancellationToken);
-            if (cancellationToken.IsCancellationRequested || IsDisposed) return;
+            if (cancellationToken.IsCancellationRequested || IsDisposed || (!manual && !Visible)) return;
             if (result.State == UpdateState.Available)
             {
                 if (MessageBox.Show(this,
@@ -98,7 +175,7 @@ internal sealed class WorkspaceWindow : Form
                 {
                     Text = $"ITA WorkHours — завантаження версії {result.Version}…";
                     await DesktopUpdate.Prepare(result, cancellationToken);
-                    Close();
+                    ExitApplication();
                 }
             }
             else if (manual)
