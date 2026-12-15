@@ -1,5 +1,12 @@
 # Зміни ITA WorkHours
 
+## [0.3.1](https://github.com/trnvdn/ItaWorkHours/compare/v0.3.0...v0.3.1) (2026-12-15)
+
+
+### Виправлення
+
+* **journal:** refresh the open journal after writes through the API and MCP ([4598052](https://github.com/trnvdn/ItaWorkHours/commit/4598052e5d0e16c562dd9e61874ca581237399f5)), closes [#28](https://github.com/trnvdn/ItaWorkHours/issues/28)
+
 ## 0.3.0
 
 - Журнал підтримує додавання й редагування записів у таблиці. Повну форму можна відкрити подвійним кліком або клавішею F4. Стрілки переміщують вибір між рядками, коли фокус перебуває поза полем вводу.
