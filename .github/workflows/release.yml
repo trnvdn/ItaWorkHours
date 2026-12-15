@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build frontend
+        run: |
+          npm ci
+          npm run build
+        working-directory: client
+
+      - name: Publish the Windows executable
+        run: >
+          dotnet publish desktop/ItaWorkHours.Desktop.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o dist/desktop
+
+      - name: Create the release archive
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist/desktop -File
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'ITA WorkHours.exe') { throw "Unexpected publish output: $($files.Name -join ', ')" }
+          Compress-Archive -Path $files[0].FullName -DestinationPath "ITA-WorkHours-$env:TAG-win-x64.zip"
+
+      - name: Attach the archive to the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload $env:TAG "ITA-WorkHours-$env:TAG-win-x64.zip" --clobber
