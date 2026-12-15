@@ -5,6 +5,9 @@ dist/
 data/
 *.sqlite
 *.sqlite-*
+*.sqlite.changes
+*.sqlite3.changes
+*.db.changes
 *.sqlite3
 *.sqlite3-*
 *.db

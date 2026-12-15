@@ -10,7 +10,14 @@ internal static class WorkspaceApi
         var api = app.MapGroup("/api");
         api.AddEndpointFilter(async (context, next) =>
         {
-            try { return await next(context); }
+            try
+            {
+                var result = await next(context);
+                if (!HttpMethods.IsGet(context.HttpContext.Request.Method) &&
+                    result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
+                    WorkspaceChanges.Notify(context.HttpContext.RequestServices.GetRequiredService<WorkspaceDb>());
+                return result;
+            }
             catch (WorkspaceException error) { return Results.Problem(detail: error.Message, statusCode: error.Status); }
             catch (DbUpdateConcurrencyException)
             {
@@ -18,7 +25,7 @@ internal static class WorkspaceApi
             }
         });
 
-        api.MapGet("/workspace", async (WorkspaceDb db) =>
+        api.MapGet("/workspace", async (WorkspaceDb db, HttpContext http) =>
         {
             await using var transaction = await db.Database.BeginTransactionAsync();
             var entities = (await db.Entities.AsNoTracking().ToListAsync()).Select(x => x.ToDto()).ToArray();
@@ -26,6 +33,7 @@ internal static class WorkspaceApi
                 .Select(x => x.ToDto()).ToArray();
             var preferences = await db.Preferences.AsNoTracking().SingleAsync();
             await transaction.CommitAsync();
+            http.Response.Headers.CacheControl = "no-store";
             return Results.Ok(new { entities, records, preferences = WorkspaceJson.Read<WorkspacePreferences>(preferences.Settings) });
         });
 

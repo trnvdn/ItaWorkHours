@@ -167,7 +167,12 @@ function ViewSummary({ entity, records, filtered, view, durationFormat }: {
 }
 
 export default function App() {
-  const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const [workspace, replaceWorkspace] = useState<Workspace | null>(null)
+  const workspaceRevision = useRef(0)
+  function setWorkspace(update: (current: Workspace | null) => Workspace | null) {
+    workspaceRevision.current++
+    replaceWorkspace(update)
+  }
   const [entityId, setEntityId] = useState('journal')
   const [viewIds, setViewIds] = useState<Record<string, string>>({})
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null)
@@ -194,11 +199,51 @@ export default function App() {
     return () => clearInterval(timer)
   }, [])
 
+  const refreshWorkspace = useEffectEvent(async (signal: AbortSignal, showError: boolean) => {
+    try {
+      while (!signal.aborted) {
+        const revision = workspaceRevision.current
+        const data = await request<Workspace>('/workspace', 'GET', undefined, signal)
+        if (revision !== workspaceRevision.current) continue
+        if (!signal.aborted) replaceWorkspace(data)
+        return
+      }
+    } catch (issue) {
+      if (!signal.aborted && (showError || !workspace)) setError((issue as Error).message)
+    }
+  })
   useEffect(() => {
-    let active = true
-    request<Workspace>('/workspace').then(data => { if (active) setWorkspace(data) })
-      .catch(issue => { if (active) setError((issue as Error).message) })
-    return () => { active = false }
+    let active: AbortController | undefined
+    const refresh = (showError = false) => {
+      active?.abort()
+      const request = new AbortController()
+      active = request
+      void refreshWorkspace(request.signal, showError).finally(() => {
+        if (active === request) active = undefined
+      })
+    }
+    const onReturn = () => { if (!document.hidden) refresh() }
+    const onReload = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.code !== 'KeyR') return
+      event.preventDefault()
+      if (!event.repeat) refresh(true)
+    }
+    refresh(true)
+    const changes = new EventSource('/api/workspace/changes')
+    changes.onopen = onReturn
+    changes.onmessage = onReturn
+    window.addEventListener('focus', onReturn)
+    window.addEventListener('ita-workspace-activate', onReturn)
+    document.addEventListener('visibilitychange', onReturn)
+    window.addEventListener('keydown', onReload)
+    return () => {
+      changes.close()
+      active?.abort()
+      window.removeEventListener('focus', onReturn)
+      window.removeEventListener('ita-workspace-activate', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+      window.removeEventListener('keydown', onReload)
+    }
   }, [loadAttempt])
   useEffect(() => {
     if (!notice) return
@@ -251,7 +296,7 @@ export default function App() {
       return
     }
 
-    if (dialogOpen) return
+    if (dialogOpen || document.querySelector('dialog[open]')) return
     if (action === 'clearSearch' && event.target === searchInput.current && search && canInvokeWhileTyping(event)) {
       event.preventDefault()
       setSearch('')
@@ -336,7 +381,9 @@ export default function App() {
     const path = '/entities/' + target.id + '/records' + (entry ? '/' + entry.id : '')
     const saved = await request<Entry>(path, entry ? 'PUT' : 'POST', { values, version: entry?.version })
     setWorkspace(current => current && ({
-      ...current, records: entry ? current.records.map(row => row.id === saved.id ? saved : row) : [saved, ...current.records],
+      ...current, records: current.records.some(row => row.id === saved.id)
+        ? current.records.map(row => row.id === saved.id && row.version <= saved.version ? saved : row)
+        : [saved, ...current.records],
     }))
     setNotice('Запис збережено')
     return saved

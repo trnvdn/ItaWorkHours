@@ -74,6 +74,15 @@ internal sealed class WorkspaceWindow : Form
         Activate();
     }
 
+    protected override async void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        if (exiting || browser.CoreWebView2 is not { } web) return;
+        try { await web.ExecuteScriptAsync("window.dispatchEvent(new Event('ita-workspace-activate'))"); }
+        catch (InvalidOperationException) { /* WebView is closing or restarting. */ }
+        catch (System.Runtime.InteropServices.COMException) { /* WebView is unavailable. */ }
+    }
+
     private void ExitApplication()
     {
         exiting = true;
