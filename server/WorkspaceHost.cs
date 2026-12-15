@@ -15,6 +15,7 @@ public static class WorkspaceHost
         Directory.CreateDirectory(Path.GetDirectoryName(databaseFile)!);
         var connection = new SqliteConnectionStringBuilder { DataSource = databaseFile }.ToString();
         builder.Services.AddDbContext<WorkspaceDb>(options => options.UseSqlite(connection));
+        builder.Services.AddSingleton(_ => new WorkspaceChanges(databaseFile));
         var credentials = new ItaCredentialStore(envFile, Path.Combine(Path.GetDirectoryName(databaseFile)!, "ita-credentials.bin"));
         builder.Services.AddSingleton(credentials);
         builder.Services.AddSingleton<Func<ItaCredentials>>(_ => credentials.Load);
@@ -41,6 +42,8 @@ public static class WorkspaceHost
         }
 
         app.MapWorkspace();
+        app.MapGet("/api/workspace/changes", (HttpContext http, WorkspaceChanges changes, IHostApplicationLifetime lifetime) =>
+            changes.Stream(http, lifetime));
         app.MapIta();
         app.MapItaSettings();
         app.MapFallback("/api/{**path}", () => Results.NotFound());

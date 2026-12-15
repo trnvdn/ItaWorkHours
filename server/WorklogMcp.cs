@@ -177,8 +177,9 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
             occupied.Add((row.ToDto(), span));
             result.Add(new { row.Id, Created = true });
         }
-        await db.SaveChangesAsync(cancellationToken);
+        var changed = await db.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
+        if (changed > 0) WorkspaceChanges.Notify(db);
         return WorkspaceJson.Write(result);
     }
 
