@@ -80,8 +80,11 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
       : '', rows: [entry] })
   }
   const collapseEnabled = workspace.preferences.collapseGroups
-  const visibleEntries = [...groups].flatMap(([key, group]) => collapseEnabled && collapsed.includes(key) ? [] : group.rows)
+  const selectedGroup = [...groups].find(([, group]) => group.rows.some(entry => entry.id === selectedEntryId))?.[0]
+  const isClosed = (key: string) => collapseEnabled && collapsed.includes(key) && key !== selectedGroup
+  const visibleEntries = [...groups].flatMap(([key, group]) => isClosed(key) ? [] : group.rows)
   const activeEntryId = visibleEntries.find(entry => entry.id === selectedEntryId)?.id ?? visibleEntries[0]?.id ?? null
+  if (selectedGroup !== undefined && collapseEnabled && collapsed.includes(selectedGroup)) setCollapsed(collapsed.filter(item => item !== selectedGroup))
   useLayoutEffect(() => {
     if (activeEntryId !== selectedEntryId) selectEntry(activeEntryId)
   }, [activeEntryId, selectedEntryId, selectEntry])
@@ -233,7 +236,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
           </td></tr>}
         </tbody>}
         {[...groups].map(([key, group]) => {
-          const closed = workspace.preferences.collapseGroups && collapsed.includes(key)
+          const closed = isClosed(key)
           const total = durationField ? group.rows.reduce((sum, entry) => sum + Number(getValue(durationField, entry.values) ?? 0), 0) : 0
           return <tbody key={key}>
             {groupField && <tr className="group-row"><th scope="rowgroup" colSpan={columns.length + 1}>
@@ -241,7 +244,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
                 {collapseEnabled && <button className="button icon ghost" aria-expanded={!closed}
                   aria-label={(closed ? 'Розгорнути ' : 'Згорнути ') + group.label} onClick={() => {
                     if (!closed && group.rows.some(row => row.id === selectedEntryId)) selectEntry(null)
-                    setCollapsed(closed ? collapsed.filter(item => item !== key) : [...collapsed, key])
+                    setCollapsed(closed ? collapsed.filter(item => item !== key) : [...collapsed.filter(item => item !== key), key])
                   }}>
                   {closed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}</button>}
                 <strong>{group.label}</strong><span className="count">{group.rows.length}</span>
