@@ -53,6 +53,15 @@ internal static class WorkspaceRules
     private static readonly string[] SizeRoles = ["ui", "cell", "header", "heading", "mono"];
     private static bool HexColor(string? value) =>
         value is { Length: 7 } && value[0] == '#' && value.Skip(1).All(Uri.IsHexDigit);
+    private static void ValidateColumnStyles(Dictionary<string, ColumnStyle>? styles, IReadOnlyDictionary<string, FieldDefinition> fields)
+    {
+        if (styles is null) return;
+        Require(styles.All(pair => fields.ContainsKey(pair.Key) && pair.Value is not null &&
+            (pair.Value.Color is null || HexColor(pair.Value.Color)) &&
+            (pair.Value.Background is null || HexColor(pair.Value.Background)) &&
+            pair.Value.Align is null or "left" or "center" or "right"),
+            "Перевірте стилі колонок: кольори мають бути у форматі #RRGGBB, а вирівнювання — ліворуч, по центру або праворуч.");
+    }
     private static readonly string[] Types =
         ["text", "longText", "number", "boolean", "date", "dateTime", "select", "relation", "multiRelation", "url", "duration", "taskDuration"];
     private static readonly string[] Icons = ["journal", "tasks", "folder", "people", "tag", "calendar"];
@@ -115,6 +124,8 @@ internal static class WorkspaceRules
                 view.Columns.Distinct().Count() == view.Columns.Length &&
                 (view.GroupBy is null || fields.ContainsKey(view.GroupBy)) &&
                 (view.SortBy is null || fields.ContainsKey(view.SortBy)), "Перевірте назви й поля подань.");
+
+            ValidateColumnStyles(view.ColumnStyles, fields);
 
             if (view.TimeZone is { } zone)
                 Require(IsTimeZone(zone.Source) && IsTimeZone(zone.Target),

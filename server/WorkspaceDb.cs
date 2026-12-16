@@ -46,10 +46,12 @@ public record FieldDefinition(string Id, string Name, string Type, bool Required
     string[]? Options = null, string? TargetEntityId = null, string? StartFieldId = null, string? EndFieldId = null);
 public record ViewDefinition(string Id, string Name, string[] Columns, string? GroupBy = null,
     string? SortBy = null, bool Descending = false, FilterDefinition[]? Filters = null, bool MatchAny = false,
-    ViewTimeZone? TimeZone = null, StatDefinition[]? Stats = null);
+    ViewTimeZone? TimeZone = null, StatDefinition[]? Stats = null, Dictionary<string, ColumnStyle>? ColumnStyles = null);
 public record StatDefinition(string Id, string Title, bool Enabled, string Aggregation, string? FieldId = null,
     string Scope = "view", FilterDefinition[]? Filters = null, bool MatchAny = false, string? DateFieldId = null,
     string Window = "all", string? Per = null, string? Format = null);
+public record ColumnStyle(bool Bold = false, bool Italic = false, string? Color = null, string? Background = null,
+    string? Align = null);
 public record ViewTimeZone(string Source, string Target);
 public record FilterDefinition(string FieldId, string Operator, JsonElement? Value = null);
 public record ButtonDefinition(string Id, string Name, string Action, string? TargetEntityId, Assignment[] Assignments);

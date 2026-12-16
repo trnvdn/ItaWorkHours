@@ -1,15 +1,36 @@
-import { ArrowDown, ArrowUp, Plus } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowDown, ArrowUp, Paintbrush, Plus } from 'lucide-react'
 import { FilterRows } from './FilterEditor'
 import { StatsEditor } from './StatsEditor'
 import { RelationSelect } from './RelationSelect'
 import type { Field, View, Workspace } from './model'
 import { timeZoneOptions } from './viewTimeZone'
+import { appearancePalette, defaultAppearance } from './appearance'
+import { columnAligns, columnAttrs, columnContrast, hasColumnStyle, minColumnContrast } from './columnStyle'
+import type { ColumnAlign, ColumnStyle } from './columnStyle'
+
+function ColorChoice({ label, value, fallback, change }: {
+  label: string; value?: string | null; fallback: string; change: (value: string | null) => void
+}) {
+  return <div className="color-choice">
+    <label className="checkbox-label"><input type="checkbox" checked={!!value}
+      onChange={event => change(event.target.checked ? fallback : null)} />{label}</label>
+    {value && <input type="color" aria-label={label} value={value} onChange={event => change(event.target.value)} />}
+  </div>
+}
 
 export function ViewEditor({ view, change, fields, workspace }: {
   view: View; change: (view: View) => void; fields: Field[]; workspace: Workspace
 }) {
   const filters = view.filters ?? []
   const timeZone = view.timeZone
+  const palette = appearancePalette(workspace.preferences.appearance ?? defaultAppearance)
+  const [styling, setStyling] = useState<string | null>(null)
+  function setStyle(id: string, patch: Partial<ColumnStyle>) {
+    const styles = { ...view.columnStyles, [id]: { ...view.columnStyles?.[id], ...patch } }
+    if (!hasColumnStyle(styles[id])) delete styles[id]
+    change({ ...view, columnStyles: Object.keys(styles).length ? styles : null })
+  }
   function moveColumn(index: number, delta: number) {
     const columns = [...view.columns]
     const other = index + delta
@@ -48,11 +69,42 @@ export function ViewEditor({ view, change, fields, workspace }: {
         {view.columns.map((id, index) => {
           const field = fields.find(item => item.id === id)
           if (!field) return null
-          return <div className="column-item" key={id}>
+          const style = view.columnStyles?.[id]
+          const open = styling === id
+          return <div key={id}><div className="column-item">
             <label className="checkbox-label"><input type="checkbox" checked onChange={() =>
               change({ ...view, columns: view.columns.filter(column => column !== id) })} />{field.name}</label>
+            <button className={'button icon ghost' + (hasColumnStyle(style) ? ' styled' : '')} type="button" aria-expanded={open}
+              aria-label={'Стиль колонки: ' + field.name} title="Стиль колонки" onClick={() => setStyling(open ? null : id)}><Paintbrush size={15} /></button>
             <button className="button icon ghost" type="button" disabled={index === 0} aria-label={'Вище: ' + field.name} onClick={() => moveColumn(index, -1)}><ArrowUp size={15} /></button>
             <button className="button icon ghost" type="button" disabled={index === view.columns.length - 1} aria-label={'Нижче: ' + field.name} onClick={() => moveColumn(index, 1)}><ArrowDown size={15} /></button>
+          </div>
+          {open && <div className="column-style" role="group" aria-label={'Стиль колонки ' + field.name}>
+            <div className="column-style-toggles">
+              <button type="button" className="button outline small" aria-pressed={!!style?.bold}
+                onClick={() => setStyle(id, { bold: !style?.bold })}><strong>Ж</strong> Жирний</button>
+              <button type="button" className="button outline small" aria-pressed={!!style?.italic}
+                onClick={() => setStyle(id, { italic: !style?.italic })}><em>К</em> Курсив</button>
+              <label className="column-style-align">Вирівнювання<select value={style?.align ?? ''}
+                onChange={event => setStyle(id, { align: (event.target.value || null) as ColumnAlign | null })}>
+                <option value="">Типове</option>
+                {Object.entries(columnAligns).map(([align, label]) => <option key={align} value={align}>{label}</option>)}
+              </select></label>
+            </div>
+            <div className="column-style-colors">
+              <ColorChoice label="Колір тексту" value={style?.color} fallback={palette.ink} change={color => setStyle(id, { color })} />
+              <ColorChoice label="Колір фону" value={style?.background} fallback={palette.sheet} change={background => setStyle(id, { background })} />
+            </div>
+            <div className="column-style-preview">
+              <span className="column-sample" {...columnAttrs(style, 'head', palette)}>Приклад тексту 12:30</span>
+              <button type="button" className="button outline small" disabled={!hasColumnStyle(style)}
+                onClick={() => setStyle(id, { bold: false, italic: false, color: null, background: null, align: null })}>Скинути стиль</button>
+            </div>
+            {style?.color && columnContrast(style, palette) < minColumnContrast &&
+              <p className="palette-warning" role="status">Контраст кольору тексту й фону нижчий за 3:1, тому колір тексту не застосовується. Виберіть контрастніший колір.</p>}
+            {style && (style.color || style.background) && columnContrast(style, palette) >= minColumnContrast && columnContrast(style, palette) < 4.5 &&
+              <p className="palette-warning" role="status">Колір тексту й фону мають низький контраст — текст може бути нечитабельним.</p>}
+          </div>}
           </div>
         })}
         {fields.filter(field => !view.columns.includes(field.id)).map(field => <div className="column-item" key={field.id}>
