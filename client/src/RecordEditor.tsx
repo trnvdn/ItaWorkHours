@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Copy, Search, Trash2 } from 'lucide-react'
+import { Check, Copy, Search, Trash2 } from 'lucide-react'
+import { copyText } from './clipboard'
 import { ErrorNotice, Modal, ValueInput } from './components'
 import { RelationSelect } from './RelationSelect'
 import { durationText, entryTitle, getValue, request } from './model'
@@ -34,6 +35,17 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
   const activeDuration = fields.find(field => field.type === 'duration' && field.id === durationDraft?.fieldId)
   const durationFormat = workspace.preferences.durationFormat
   const tasks = createTask && workspace.entities.find(entity => entity.id === 'tasks')
+  const [copyStatus, setCopyStatus] = useState('')
+
+  function copyTargetsFor(field: Field) {
+    const task = field.type === 'relation' && field.targetEntityId === 'tasks'
+      ? workspace.records.find(record => record.id === values[field.id])?.values
+      : draft.entity.id === 'tasks' && (field.id === 'code' || field.id === 'description') ? { [field.id]: values[field.id] } : undefined
+    return [
+      { title: 'Копіювати номер задачі', status: 'Номер задачі скопійовано', value: task?.code },
+      { title: 'Копіювати опис задачі', status: 'Опис задачі скопійовано', value: task?.description },
+    ].filter(target => target.value != null && String(target.value).trim() !== '')
+  }
 
   function openTask(field: Field, entity: Entity, query: string) {
     const initial: Values = {}
@@ -123,9 +135,9 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
             else setConfirmDelete(false)
           }} />}
         {!confirmDelete && <fieldset className="record-fields editor-stack" disabled={lookingUp || busy}>
-          {fields.filter(field => field.type !== 'taskDuration').map(field => <div className="field-label" key={field.id}>
-            {field.type !== 'boolean' && <span>{field.name}{field.required && <span className="required"> *</span>}</span>}
-            {field.type === 'duration' ? <DurationInput field={field} values={values} format={durationFormat}
+          {fields.filter(field => field.type !== 'taskDuration').map(field => {
+            const copyTargets = copyTargetsFor(field)
+            const input = field.type === 'duration' ? <DurationInput field={field} values={values} format={durationFormat}
               text={durationDraft?.fieldId === field.id ? durationDraft.text : undefined}
               clearDraft={() => setDurationDraft(null)} change={text => changeDuration(field, text)} /> :
               <ValueInput field={field} value={values[field.id]} workspace={workspace} showNow={workspace.preferences.buttons}
@@ -135,9 +147,15 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
                 disabled={!String(values.code ?? '').trim() || busy} onClick={() => void lookup()}>
                 <Search size={15} /> {lookingUp ? 'Пошук…' : 'Знайти в ITA'}
               </button>}
-              onChange={value => changeValue(field, value)} />}
-          </div>)}
+              onChange={value => changeValue(field, value)} />
+            return <div className="field-label" key={field.id}>
+              {field.type !== 'boolean' && <span>{field.name}{field.required && <span className="required"> *</span>}</span>}
+              {copyTargets.length ? <div className="field-copy">{input}
+                {copyTargets.map(target => <CopyFieldButton key={target.title} {...target} announce={setCopyStatus} />)}</div> : input}
+            </div>
+          })}
         </fieldset>}
+        <span className="sr-only" role="status">{copyStatus}</span>
       </div>
       <footer className="modal-footer record-footer">
         {draft.entry && !confirmDelete && <div className="footer-tools">
@@ -224,4 +242,19 @@ function DurationInput({ field, values, text, change, clearDraft, format }: {
     onFocus={event => event.target.select()}
     onBlur={() => { if (text !== undefined && !text.trim()) clearDraft() }}
     onChange={event => change(event.target.value)} />
+}
+
+function CopyFieldButton({ title, status, value, announce }: { title: string; status: string; value: Value | undefined; announce: (text: string) => void }) {
+  const [done, setDone] = useState(false)
+  const timer = useRef<number>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  return <button type="button" className="copy-code copy-field" title={title} aria-label={title}
+    onClick={async () => {
+      const ok = await copyText(value)
+      announce(ok ? status : 'Не вдалося скопіювати')
+      if (!ok) return
+      setDone(true)
+      clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setDone(false), 1500)
+    }}>{done ? <Check size={14} /> : <Copy size={14} />}</button>
 }

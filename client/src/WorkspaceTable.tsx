@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
+import { copyText } from './clipboard'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
 import { displayValue, durationText, entryValue, getValue, isBlank } from './model'
 import { appearancePalette, defaultAppearance } from './appearance'
@@ -126,11 +127,9 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
   }
 
   async function copy(value: Value | undefined, label: string) {
-    try {
-      await navigator.clipboard.writeText(String(value ?? ''))
-      setClipboardStatus(label)
-      return true
-    } catch { setClipboardStatus('Не вдалося скопіювати'); return false }
+    const ok = await copyText(value)
+    setClipboardStatus(ok ? label : 'Не вдалося скопіювати')
+    return ok
   }
 
   const copyTaskCode = (code: Value | undefined) => copy(code, 'Номер задачі скопійовано')
