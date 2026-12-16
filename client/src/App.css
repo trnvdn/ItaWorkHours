@@ -25,6 +25,7 @@
   padding-inline: var(--space-xl); background: var(--color-chrome); border-bottom: 1px solid var(--color-rule); }
 .topbar-title { color: var(--color-ink-2); font-size: var(--text-sm); font-weight: 700; }
 .top-date { display: flex; align-items: center; gap: var(--space-xs); color: var(--color-muted); font-size: var(--text-sm); white-space: nowrap; }
+.top-clock { font-variant-numeric: tabular-nums; }
 .content { min-width: 0; padding: var(--space-lg) clamp(12px, 2vw, 28px); display: grid; gap: var(--space-lg); }
 .content.compact { max-width: var(--container); margin-inline: auto; }
 .entity-header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-md); min-width: 0; }
