@@ -31,6 +31,8 @@ export function SchemaEditor({ entity, workspace, close, save }: {
           ...view, columns: columns.length ? columns : [current.titleFieldId],
           groupBy: view.groupBy === id ? null : view.groupBy, sortBy: view.sortBy === id ? null : view.sortBy,
           filters: (view.filters ?? []).filter(filter => filter.fieldId !== id),
+          stats: view.stats?.filter(stat => stat.fieldId !== id && stat.dateFieldId !== id)
+            .map(stat => ({ ...stat, filters: stat.filters?.filter(filter => filter.fieldId !== id) })),
         }
       }),
     }))

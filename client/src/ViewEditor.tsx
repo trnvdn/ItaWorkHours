@@ -1,8 +1,8 @@
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
-import { ValueInput } from './components'
+import { ArrowDown, ArrowUp, Plus } from 'lucide-react'
+import { FilterRows } from './FilterEditor'
+import { StatsEditor } from './StatsEditor'
 import { RelationSelect } from './RelationSelect'
-import { filterField, needsFilterValue, operators, operatorOptions } from './model'
-import type { Field, Filter, Operator, View, Workspace } from './model'
+import type { Field, View, Workspace } from './model'
 import { timeZoneOptions } from './viewTimeZone'
 
 export function ViewEditor({ view, change, fields, workspace }: {
@@ -10,8 +10,6 @@ export function ViewEditor({ view, change, fields, workspace }: {
 }) {
   const filters = view.filters ?? []
   const timeZone = view.timeZone
-  const setFilter = (index: number, filter: Filter) =>
-    change({ ...view, filters: filters.map((item, position) => position === index ? filter : item) })
   function moveColumn(index: number, delta: number) {
     const columns = [...view.columns]
     const other = index + delta
@@ -86,26 +84,8 @@ export function ViewEditor({ view, change, fields, workspace }: {
         onChange={event => change({ ...view, matchAny: event.target.value === 'any' })}>
         <option value="all">Усі умови</option><option value="any">Будь-яка умова</option>
       </select></label>}
-      {filters.map((filter, index) => {
-        const field = fields.find(item => item.id === filter.fieldId)
-        if (!field) return null
-        return <div className="rule-row" key={index}>
-          <select aria-label="Поле фільтра" value={field.id} onChange={event => setFilter(index, { fieldId: event.target.value, operator: 'notEmpty' })}>
-            {fields.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-          <select aria-label="Оператор фільтра" value={filter.operator} onChange={event => {
-            const operator = event.target.value as Operator
-            const value = field.type === 'boolean' && needsFilterValue(operator) ? false : null
-            setFilter(index, { ...filter, operator, value })
-          }}>
-            {operatorOptions(field.type).map(op => <option key={op} value={op}>{operators[op]}</option>)}
-          </select>
-          {needsFilterValue(filter.operator) && <ValueInput field={{ ...filterField(field, filter.operator), required: true }}
-            workspace={workspace} value={filter.value} onChange={value => setFilter(index, { ...filter, value })} />}
-          <button type="button" className="button icon ghost danger" aria-label="Прибрати умову"
-            onClick={() => change({ ...view, filters: filters.filter((_, position) => position !== index) })}><Trash2 size={16} /></button>
-        </div>
-      })}
+      <FilterRows filters={filters} fields={fields} workspace={workspace} change={next => change({ ...view, filters: next })} />
     </section>
+    <StatsEditor view={view} fields={fields} workspace={workspace} change={change} />
   </div>
 }

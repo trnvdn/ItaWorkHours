@@ -111,35 +111,8 @@ internal static class WorkspaceRules
                 Require(IsTimeZone(zone.Source) && IsTimeZone(zone.Target),
                     $"Виберіть дійсні вихідний і цільовий часові пояси для подання «{view.Name}».");
 
-            foreach (var filter in view.Filters ?? [])
-            {
-                if (filter?.FieldId is not { } fieldId || !fields.TryGetValue(fieldId, out var field))
-                    throw new WorkspaceException("Виберіть поле для фільтра.");
-
-                var op = filter.Operator;
-                if (op is "empty" or "notEmpty") continue;
-                if (op == "today" && field.Type is "date" or "dateTime") continue;
-
-                var effectiveField = field.Type switch
-                {
-                    "duration" or "taskDuration" => field with { Type = "number" },
-                    "multiRelation" => field with { Type = "relation" },
-                    _ => field
-                };
-
-                var validOperator = field.Type == "multiRelation" ? op == "includes"
-                    : op is "eq" or "neq" ||
-                      (op == "contains" && field.Type is "text" or "longText" or "url") ||
-                      (op is "gt" or "lt" && field.Type is "number" or "duration" or "taskDuration" or "date" or "dateTime");
-
-                if (op == "contains")
-                    Require(!Blank(filter.Value) && filter.Value!.Value.ValueKind == JsonValueKind.String,
-                        $"Вкажіть текст для фільтра «{field.Name}».");
-                else
-                    Require(validOperator && !Blank(filter.Value) && ValidValue(effectiveField, filter.Value!.Value, records),
-                        $"Перевірте умову фільтра для поля «{field.Name}».");
-                Require(validOperator, $"Оператор фільтра недоступний для поля «{field.Name}».");
-            }
+            ValidateFilters(view.Filters, fields, records);
+            ValidateStats(view, fields, records);
         }
 
         foreach (var button in definition.Buttons)
@@ -170,6 +143,93 @@ internal static class WorkspaceRules
                 };
                 Require(valid, $"Перевірте значення поля «{field.Name}» для кнопки «{button.Name}».");
             }
+        }
+    }
+
+    private static void ValidateFilters(FilterDefinition[]? filters, Dictionary<string, FieldDefinition> fields,
+        IReadOnlyDictionary<string, RecordDto> records)
+    {
+        foreach (var filter in filters ?? [])
+        {
+            if (filter?.FieldId is not { } fieldId || !fields.TryGetValue(fieldId, out var field))
+                throw new WorkspaceException("Виберіть поле для фільтра.");
+
+            var op = filter.Operator;
+            if (op is "empty" or "notEmpty") continue;
+            if (op == "today" && field.Type is "date" or "dateTime") continue;
+
+            var effectiveField = field.Type switch
+            {
+                "duration" or "taskDuration" => field with { Type = "number" },
+                "multiRelation" => field with { Type = "relation" },
+                _ => field
+            };
+
+            var validOperator = field.Type == "multiRelation" ? op == "includes"
+                : op is "eq" or "neq" ||
+                  (op == "contains" && field.Type is "text" or "longText" or "url") ||
+                  (op is "gt" or "lt" && field.Type is "number" or "duration" or "taskDuration" or "date" or "dateTime");
+
+            if (op == "contains")
+                Require(!Blank(filter.Value) && filter.Value!.Value.ValueKind == JsonValueKind.String,
+                    $"Вкажіть текст для фільтра «{field.Name}».");
+            else
+                Require(validOperator && !Blank(filter.Value) && ValidValue(effectiveField, filter.Value!.Value, records),
+                    $"Перевірте умову фільтра для поля «{field.Name}».");
+            Require(validOperator, $"Оператор фільтра недоступний для поля «{field.Name}».");
+        }
+    }
+
+    public const int MaxStats = 12;
+    private static readonly string[] StatAggregations = ["count", "sum", "avg", "min", "max", "distinct"];
+    private static readonly string[] StatWindows = ["all", "today", "week", "month", "year"];
+    private static readonly string[] StatBuckets = ["day", "week", "month"];
+    private static bool Numeric(string type) => type is "number" or "duration" or "taskDuration";
+    private static bool Dated(string type) => type is "date" or "dateTime";
+
+    private static void ValidateStats(ViewDefinition view, Dictionary<string, FieldDefinition> fields,
+        IReadOnlyDictionary<string, RecordDto> records)
+    {
+        if (view.Stats is not { } stats) return;
+        Require(stats.Length <= MaxStats, $"У поданні «{view.Name}» може бути не більше {MaxStats} показників статистики.");
+        Unique(stats, x => x.Id, $"Ідентифікатори показників статистики подання «{view.Name}» мають бути унікальними.");
+        foreach (var stat in stats)
+        {
+            var name = stat.Title;
+            Require(Named(name), $"Вкажіть назву показника статистики в поданні «{view.Name}».");
+            Require(StatAggregations.Contains(stat.Aggregation), $"Виберіть дійсну функцію для показника «{name}».");
+            Require(stat.Scope is "view" or "entity", $"Виберіть дійсні записи для показника «{name}».");
+            Require(StatWindows.Contains(stat.Window), $"Виберіть дійсний період для показника «{name}».");
+            Require(stat.Per is null || StatBuckets.Contains(stat.Per), $"Виберіть дійсну одиницю усереднення для показника «{name}».");
+            Require(stat.Format is null or "number" or "duration", $"Виберіть дійсний формат для показника «{name}».");
+
+            FieldDefinition? field = null;
+            if (stat.Aggregation == "count")
+                Require(stat.FieldId is null, $"Функція «Кількість» для показника «{name}» не потребує поля.");
+            else
+            {
+                Require(stat.FieldId is not null && fields.TryGetValue(stat.FieldId, out field),
+                    $"Виберіть поле для показника «{name}».");
+                var fits = stat.Aggregation switch
+                {
+                    "sum" or "avg" => Numeric(field!.Type),
+                    "min" or "max" => Numeric(field!.Type) || Dated(field.Type),
+                    _ => true
+                };
+                Require(fits, $"Функція не підходить для поля «{field!.Name}» у показнику «{name}».");
+            }
+
+            if (stat.Format == "duration")
+                Require(field is not null && Numeric(field.Type) && stat.Aggregation != "distinct",
+                    $"Формат «Тривалість» у показнику «{name}» доступний лише для числових значень.");
+            Require(stat.Per is null || stat.Aggregation is "count" or "sum",
+                $"Усереднення за період у показнику «{name}» доступне лише для кількості та суми.");
+
+            var needsDate = stat.Window != "all" || stat.Per is not null;
+            Require(stat.DateFieldId is null || (fields.TryGetValue(stat.DateFieldId, out var date) && Dated(date.Type)),
+                $"Для показника «{name}» виберіть поле дати або дати й часу.");
+            Require(!needsDate || stat.DateFieldId is not null, $"Для періоду в показнику «{name}» виберіть поле дати.");
+            ValidateFilters(stat.Filters, fields, records);
         }
     }
 
