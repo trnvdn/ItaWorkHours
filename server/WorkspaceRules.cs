@@ -11,14 +11,14 @@ internal sealed class WorkspaceException(string message, int status = 400) : Exc
 internal static class WorkspaceRules
 {
     private static readonly string[] ShortcutActions =
-        ["edit", "create", "duplicate", "delete", "previous", "next", "search", "clearSearch", "journal", "tasks", "view", "save", "settings"];
+        ["edit", "create", "duplicate", "delete", "previous", "next", "search", "clearSearch", "journal", "tasks", "view", "save", "settings", "rowPrevious", "rowNext", "previousEntity", "nextEntity"];
     private static readonly System.Text.RegularExpressions.Regex ShortcutPattern = new(
-        @"\A(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|Escape|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Slash|Backslash|IntlBackslash|Backquote|BracketLeft|BracketRight|Minus|Equal|Semicolon|Quote|Comma|Period|Numpad(?:[0-9]|Enter|Add|Subtract|Multiply|Divide|Decimal|Equal))\z");
+        @"\A(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|Escape|Tab|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Slash|Backslash|IntlBackslash|Backquote|BracketLeft|BracketRight|Minus|Equal|Semicolon|Quote|Comma|Period|Numpad(?:[0-9]|Enter|Add|Subtract|Multiply|Divide|Decimal|Equal))\z");
 
     public static void ValidateShortcutBindings(Dictionary<string, string[]>? bindings)
     {
         if (bindings is null) return;
-        Require(bindings.Count == ShortcutActions.Length && ShortcutActions.All(bindings.ContainsKey),
+        Require(bindings.Keys.All(ShortcutActions.Contains),
             "Невідомий список дій для скорочень.");
         var assigned = new HashSet<string>(StringComparer.Ordinal);
         foreach (var keys in bindings.Values)

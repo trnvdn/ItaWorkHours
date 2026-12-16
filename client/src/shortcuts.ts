@@ -5,6 +5,10 @@ export const shortcutActions = {
   delete: { label: 'Відкрити підтвердження видалення', keys: ['F8', 'Delete'] },
   previous: { label: 'Вибрати попередній рядок', keys: ['ArrowUp'] },
   next: { label: 'Вибрати наступний рядок', keys: ['ArrowDown'] },
+  rowPrevious: { label: 'Попередній рядок, коли фокус на рядку', keys: ['Shift+Tab'] },
+  rowNext: { label: 'Наступний рядок, коли фокус на рядку', keys: ['Tab'] },
+  previousEntity: { label: 'Перейти до попередньої сутності', keys: ['Ctrl+Shift+Tab'] },
+  nextEntity: { label: 'Перейти до наступної сутності', keys: ['Ctrl+Tab'] },
   search: { label: 'Перейти до пошуку', keys: ['Slash'] },
   clearSearch: { label: 'Очистити пошук', keys: ['Escape'] },
   journal: { label: 'Перейти до журналу', keys: ['KeyJ'] },
@@ -19,7 +23,9 @@ export type ShortcutBindings = Record<ShortcutAction, readonly string[]>
 export const shortcutIds = Object.keys(shortcutActions) as ShortcutAction[]
 export const defaultBindings = Object.fromEntries<readonly string[]>(shortcutIds.map(id => [id, shortcutActions[id].keys])) as ShortcutBindings
 
-const allowedCode = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|Escape|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Slash|Backslash|IntlBackslash|Backquote|BracketLeft|BracketRight|Minus|Equal|Semicolon|Quote|Comma|Period|Numpad(?:[0-9]|Enter|Add|Subtract|Multiply|Divide|Decimal|Equal))$/
+const allowedCode = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|Escape|Tab|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Slash|Backslash|IntlBackslash|Backquote|BracketLeft|BracketRight|Minus|Equal|Semicolon|Quote|Comma|Period|Numpad(?:[0-9]|Enter|Add|Subtract|Multiply|Divide|Decimal|Equal))$/
+
+export const resolveBindings = (bindings: ShortcutBindings | null | undefined): ShortcutBindings => ({ ...defaultBindings, ...bindings })
 
 export function captureBinding(event: KeyboardEvent) {
   if (event.isComposing || event.getModifierState('AltGraph') || !allowedCode.test(event.code)) return null
@@ -29,7 +35,7 @@ export function captureBinding(event: KeyboardEvent) {
 
 export function findShortcut(bindings: ShortcutBindings | null | undefined, event: KeyboardEvent) {
   const chord = captureBinding(event)
-  const keys = bindings ?? defaultBindings
+  const keys = resolveBindings(bindings)
   return chord ? shortcutIds.find(id => keys[id].includes(chord)) : undefined
 }
 

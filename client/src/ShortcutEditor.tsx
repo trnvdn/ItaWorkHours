@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Plus, X } from 'lucide-react'
-import { bindingLabel, captureBinding, defaultBindings, shortcutActions, shortcutIds } from './shortcuts'
+import { bindingLabel, captureBinding, resolveBindings, shortcutActions, shortcutIds } from './shortcuts'
 import type { ShortcutAction, ShortcutBindings } from './shortcuts'
 
 export function ShortcutEditor({ bindings, change }: {
   bindings: ShortcutBindings | null | undefined; change: (value: ShortcutBindings | null) => void
 }) {
-  const current = bindings ?? defaultBindings
+  const current = resolveBindings(bindings)
   const [capture, setCapture] = useState<{ action: ShortcutAction; index: number } | null>(null)
   const [error, setError] = useState('')
 
@@ -23,7 +23,7 @@ export function ShortcutEditor({ bindings, change }: {
 
   function onKey(event: ReactKeyboardEvent<HTMLButtonElement>, action: ShortcutAction, index: number) {
     if (capture?.action !== action || capture.index !== index) return
-    if (event.code === 'Tab') { finish(); return }
+    if (event.code === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) { finish(); return }
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat) return
@@ -43,10 +43,10 @@ export function ShortcutEditor({ bindings, change }: {
 
   return <section className="shortcut-editor" aria-label="Комбінації клавіш">
     <div className="section-heading">
-      <p className="muted">Натисни комбінацію, щоб замінити її. Клавіші визначаються за їхнім розташуванням.</p>
+      <p className="muted">Натисни комбінацію, щоб замінити її. Клавіші визначаються за їхнім розташуванням. Tab і Shift + Tab змінюють рядок лише тоді, коли фокус на рядку таблиці, а на останньому (першому) рядку виходять із таблиці. Якщо вони заважають, прибери їх тут або вимкни скорочення.</p>
       <button type="button" className="button outline small" onClick={() => { change(null); finish() }}>Відновити стандартні</button>
     </div>
-    {capture && <p role="status">Натисни нову комбінацію. Tab скасовує введення.</p>}
+    {capture && <p role="status">Натисни нову комбінацію. Tab і Shift + Tab скасовують введення. У звичайній вкладці браузера Ctrl + Tab перемикає вкладки браузера й не доходить до застосунку, тому його можна ввести лише у вікні застосунку для Windows.</p>}
     {error && <p className="error-notice" role="alert">{error}</p>}
     {shortcutIds.map(action => <div className="shortcut-row" key={action}>
       <strong>{shortcutActions[action].label}</strong>
