@@ -13,6 +13,7 @@ import { bindingLabel, canInvokeWhileTyping, defaultBindings, findShortcut } fro
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
 import { durationFormats, sidebarModes, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
+import { describeStat, statText } from './stats'
 import type { Definition, DurationFormat, Entity, Entry, Preferences, SidebarMode, SmartButton, Values, View, Workspace } from './model'
 import './App.css'
 
@@ -21,7 +22,7 @@ const settingsHelp = {
   sidebar: 'Керує лівою панеллю з сутностями. Наприклад, «Згорнута, розкривається при наведенні» лишає вузьку смугу з іконками, а повну панель показує над таблицею, коли на неї наводиш курсор або переходиш клавіатурою.',
   clock: 'Змінює вигляд часу у формах і таблицях одразу після вибору. Наприклад, 16:30 стане 04:30 PM. У базі час зберігається у 24-годинному форматі.',
   search: 'Показує поле пошуку над таблицею. Наприклад, введи код ITA або слово з опису, щоб знайти запис.',
-  totals: 'Показує кількість записів і сумарну тривалість. Наприклад, два записи по 45 хв дадуть підсумок 1 год 30 хв.',
+  totals: 'Показує кількість записів і сумарну тривалість. Наприклад, два записи по 45 хв дадуть підсумок 1 год 30 хв. Набір показників змінюється в налаштуваннях подання.',
   buttons: 'Показує швидкі дії у формах і меню записів. Наприклад, «Додати час» у задачі відкриє журнал із підставленою задачею, а «Зараз» заповнить час у формі.',
   shortcuts: 'Комбінації працюють незалежно від розкладки. Наприклад, стандартна клавіша N відкриває новий запис і в українській розкладці, де вона друкує «т».',
   collapseGroups: 'Додає стрілки для згортання груп у поданнях із групуванням. Наприклад, можна сховати записи по завершеній задачі й залишити її заголовок.',
@@ -159,9 +160,19 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
   </Modal>
 }
 
-function ViewSummary({ entity, records, filtered, view, durationFormat }: {
+function ViewSummary({ entity, records, filtered, view, durationFormat, workspace, localDate }: {
   entity: Entity; records: Entry[]; filtered: Entry[]; view: View; durationFormat?: DurationFormat
+  workspace: Workspace; localDate: string
 }) {
+  if (view.stats) {
+    const items = view.stats.filter(stat => stat.enabled)
+    return items.length ? <div className="summary-grid custom">
+      {items.map((stat, index) => <div key={stat.id} className={'summary-item' + (index === items.length - 1 ? ' summary-total' : '')}
+        title={describeStat(stat, entity.definition.fields, workspace)}>
+        <p>{stat.title}</p><strong>{statText(stat, entity.definition.fields, records, filtered, workspace, localDate)}</strong>
+      </div>)}
+    </div> : null
+  }
   const duration = entity.definition.fields.find(field => field.type === 'duration')
   const minutes = duration ? filtered.reduce((sum, entry) => sum + Number(getValue(duration, entry.values) ?? 0), 0) : 0
   const group = entity.definition.fields.find(field => field.id === view.groupBy)
@@ -506,7 +517,7 @@ export default function App() {
                 {view.timeZone.target}</span>}
             </div>
             {workspace.preferences.totals && <ViewSummary entity={entity} records={records} filtered={filtered} view={view}
-              durationFormat={workspace.preferences.durationFormat} />}
+              durationFormat={workspace.preferences.durationFormat} workspace={workspace} localDate={today(instant)} />}
           </div>
           <div className="view-toolbar">
             <nav className="view-nav" aria-label="Подання">

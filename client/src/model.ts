@@ -25,7 +25,20 @@ export type Filter = { fieldId: string; operator: Operator; value?: Value }
 export type View = {
   id: string; name: string; columns: string[]; groupBy?: string | null
   sortBy?: string | null; descending?: boolean; filters?: Filter[] | null; matchAny?: boolean
-  timeZone?: ViewTimeZone | null
+  timeZone?: ViewTimeZone | null; stats?: Stat[] | null
+}
+export const aggregations = {
+  count: 'Кількість', sum: 'Сума', avg: 'Середнє', min: 'Мінімум', max: 'Максимум', distinct: 'Унікальних значень',
+} as const
+export type Aggregation = keyof typeof aggregations
+export const statWindows = { all: 'Увесь час', today: 'Сьогодні', week: 'Поточний тиждень', month: 'Поточний місяць', year: 'Поточний рік' } as const
+export type StatWindow = keyof typeof statWindows
+export const statBuckets = { day: 'за день', week: 'за тиждень', month: 'за місяць' } as const
+export type StatBucket = keyof typeof statBuckets
+export type Stat = {
+  id: string; title: string; enabled: boolean; aggregation: Aggregation; fieldId?: string | null
+  scope: 'view' | 'entity'; filters?: Filter[] | null; matchAny?: boolean; dateFieldId?: string | null
+  window: StatWindow; per?: StatBucket | null; format?: 'number' | 'duration' | null
 }
 export const sources = { fixed: 'Стале значення', current: 'Поточний запис', now: 'Поточні дата й час', today: 'Сьогоднішня дата' } as const
 export type Source = keyof typeof sources
@@ -186,17 +199,22 @@ function matches(value: Value, filter: Filter, localDate: string) {
   }
 }
 
+export function matchesFilters(entry: Entry, filters: Filter[] | null | undefined, matchAny: boolean | undefined,
+  byId: Map<string, Field>, workspace: Workspace, localDate: string) {
+  const results = (filters ?? []).map(filter => {
+    const field = byId.get(filter.fieldId)
+    return field ? matches(entryValue(field, entry, workspace), filter, localDate) : false
+  })
+  return !results.length || (matchAny ? results.some(Boolean) : results.every(Boolean))
+}
+
 export function selectEntries(entity: Entity, view: View, search: string, workspace: Workspace, localDate: string) {
   const fields = entity.definition.fields
   const byId = new Map(fields.map(field => [field.id, field]))
   const query = search.trim().toLocaleLowerCase('uk')
   const entries = workspace.records.filter(entry => {
     if (entry.entityId !== entity.id) return false
-    const filters = (view.filters ?? []).map(filter => {
-      const field = byId.get(filter.fieldId)
-      return field ? matches(entryValue(field, entry, workspace), filter, localDate) : false
-    })
-    if (filters.length && !(view.matchAny ? filters.some(Boolean) : filters.every(Boolean))) return false
+    if (!matchesFilters(entry, view.filters, view.matchAny, byId, workspace, localDate)) return false
     return !query || fields.some(field =>
       displayValue(field, entryValue(field, entry, workspace), workspace, view.timeZone).toLocaleLowerCase('uk').includes(query))
   })
