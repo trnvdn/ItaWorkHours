@@ -207,10 +207,18 @@ export function DateInput({ label, value, withTime, use12HourClock, required, sh
       inputMode="numeric" autoComplete="off" spellCheck={false}
       aria-invalid={!!message || (touched && incomplete)} aria-describedby={message ? hintId : undefined}
       onMouseDown={() => { pointer.current = true }}
-      onFocus={() => {
+      onFocus={event => {
         setFocused(true)
         setNote('')
-        if (!pointer.current) setSelection(whole(0))
+        if (!pointer.current) {
+          const input = event.currentTarget
+          const first = whole(0)
+          setSelection(first)
+          // The mask text is rendered after focus; select the first block once the browser has placed its own caret.
+          window.setTimeout(() => {
+            if (document.activeElement === input) input.setSelectionRange(first.start, first.end)
+          })
+        }
         pointer.current = false
       }}
       onBlur={() => {
