@@ -132,7 +132,7 @@ export function SchemaEditor({ entity, workspace, close, save }: {
                     </select></label>
                   </div>}
                   <div className="section-heading">
-                    {field.type !== 'duration' && field.type !== 'taskDuration' && field.type !== 'boolean' && <label className="checkbox-label">
+                    {!isTitle && field.type !== 'relation' && field.type !== 'multiRelation' && field.type !== 'duration' && field.type !== 'taskDuration' && field.type !== 'boolean' && <label className="checkbox-label">
                       <input type="checkbox" checked={!!field.required}
                         onChange={event => changeField(field.id, { required: event.target.checked })} /> Обов’язкове поле</label>}
                     {!isTitle && <button className="button ghost small danger push-right" type="button" onClick={() => removeField(field.id)}><Trash2 size={15} /> Прибрати поле</button>}
