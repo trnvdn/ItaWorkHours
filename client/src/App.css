@@ -214,6 +214,8 @@ td[data-type=longText] { white-space: pre-wrap; }
 .rule-row > select, .rule-row > .input-with-button, .rule-row > .date-control, .rule-row > textarea { flex: 1 1 120px; width: auto; font-size: var(--text-sm); }
 .rule-row > .check-value { min-height: 34px; }
 .required { color: var(--color-danger); }
+.field-error { color: var(--color-danger); font-weight: 400; }
+.field-label[data-invalid] :is(input, select, textarea) { border-color: var(--color-danger); }
 .input-with-button { display: flex; align-items: stretch; gap: var(--space-xs); }
 .record-fields { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
 .time-format { margin: 0; padding: 0 0 var(--space-sm); border: 0; border-bottom: 1px solid var(--color-rule); min-inline-size: 0; }

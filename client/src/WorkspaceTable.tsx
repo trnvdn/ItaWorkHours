@@ -3,7 +3,7 @@ import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
-import { displayValue, durationText, entryValue, getValue } from './model'
+import { displayValue, durationText, entryValue, getValue, isBlank } from './model'
 import type { Entity, Entry, Field, SmartButton, Value, Values, View, Workspace } from './model'
 import type { ViewTimeZone } from './viewTimeZone'
 import { convertViewTime } from './viewTimeZone'
@@ -57,6 +57,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
   const [inline, setInline] = useState<{ entry?: Entry; values: Values } | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [clipboardStatus, setClipboardStatus] = useState('')
   const [widths, setWidths] = useState<Record<string, number>>(() =>
     workspace.preferences.columnWidths?.[entity.id + '/' + view.id] ?? {})
@@ -97,6 +98,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
 
   function startInline(entry?: Entry) {
     setError('')
+    setFieldErrors({})
     setInline({ entry, values: { ...entry?.values } })
   }
 
@@ -110,9 +112,18 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
   function renderInline() {
     if (!inline) return null
     return <tr className="inline-edit-row"><td colSpan={columns.length + 1}>
-      <form ref={inlineForm} className="inline-record-form" onSubmit={async event => {
+      <form ref={inlineForm} className="inline-record-form" noValidate onSubmit={async event => {
         event.preventDefault()
         if (saving) return
+        const entered = entity.definition.fields.filter(field => field.type !== 'duration' && field.type !== 'taskDuration')
+        const blank = (field: Field) => { const value = inline.values[field.id]; return isBlank(typeof value === 'string' ? value.trim() : value) }
+        const missing = Object.fromEntries(entered.filter(field => field.required && field.type !== 'boolean' && blank(field))
+          .map(field => [field.id, `Заповніть поле «${field.name}».`]))
+        const empty = entered.every(field => field.type === 'boolean' ? !inline.values[field.id] : blank(field))
+        setFieldErrors(missing)
+        if (empty) { setError('Не можна зберегти порожній запис. Заповніть хоча б одне поле.'); return }
+        if (Object.keys(missing).length) { setError('Заповніть обов’язкові поля.'); return }
+        if (!event.currentTarget.reportValidity()) return
         setSaving(true)
         setError('')
         try {
@@ -125,10 +136,14 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
         <ErrorNotice error={error} />
         <fieldset className="inline-fields" disabled={saving}>
           {entity.definition.fields.filter(field => field.type !== 'duration' && field.type !== 'taskDuration').map(field =>
-            <div key={field.id} className="field-label" data-type={field.type}>
+            <div key={field.id} className="field-label" data-type={field.type} data-invalid={fieldErrors[field.id] ? true : undefined}>
               {field.type !== 'boolean' && <span>{field.name}{field.required && ' *'}</span>}
               <ValueInput field={field} workspace={workspace} value={inline.values[field.id]}
-                onChange={value => setInline(current => current && ({ ...current, values: { ...current.values, [field.id]: value } }))} />
+                onChange={value => {
+                  setFieldErrors(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== field.id)))
+                  setInline(current => current && ({ ...current, values: { ...current.values, [field.id]: value } }))
+                }} />
+              {fieldErrors[field.id] && <span role="alert" className="field-error">{fieldErrors[field.id]}</span>}
             </div>)}
         </fieldset>
         <div className="inline-actions">
