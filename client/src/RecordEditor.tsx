@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Copy, Search, Trash2 } from 'lucide-react'
 import { ErrorNotice, Modal, ValueInput } from './components'
+import { RelationSelect } from './RelationSelect'
 import { durationText, entryTitle, getValue, request } from './model'
 import { applyDuration, parseDuration, wallTime } from './timeInput'
-import type { DurationFormat, Entity, Entry, Field, Value, Values, Workspace } from './model'
+import type { DeleteOption, DeleteReferences, DurationFormat, Entity, Entry, Field, Value, Values, Workspace } from './model'
 
 export type Draft = { entity: Entity; entry?: Entry; values: Values; confirmDelete?: boolean }
 type ItaTask = { code: string; title: string; description: string; url: string }
 
 export function RecordEditor({ draft, workspace, close, save, remove, duplicate, createTask, title }: {
   draft: Draft; workspace: Workspace; close: () => void; save: (values: Values) => Promise<void>
-  remove?: () => Promise<void>; duplicate?: (values: Values) => void
+  remove?: (option?: DeleteOption) => Promise<void>; duplicate?: (values: Values) => void
   createTask?: (entity: Entity, values: Values) => Promise<Entry>
   title?: string
 }) {
@@ -116,14 +117,11 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
         <div className="muted">{draft.entity.definition.name}</div>
         <ErrorNotice error={error} />
         {lookupNotice && <p className="muted" role="status">{lookupNotice}</p>}
-        {confirmDelete && draft.entry && <section className="delete-confirm" aria-label="Підтвердження видалення">
-          <p>Видалити запис «{entryTitle(draft.entry, workspace)}» назавжди?</p>
-          <div><button className="button outline small" type="button" disabled={busy} onClick={() => {
+        {confirmDelete && draft.entry && <DeleteConfirm entry={draft.entry} workspace={workspace} busy={busy} remove={remove}
+          fail={setError} run={run} cancel={() => {
             if (draft.confirmDelete) close()
             else setConfirmDelete(false)
-          }}>Залишити запис</button>
-            {remove && <button className="button destructive small" type="button" disabled={busy} onClick={() => void run(remove)}>Так, видалити</button>}</div>
-        </section>}
+          }} />}
         {!confirmDelete && <fieldset className="record-fields editor-stack" disabled={lookingUp || busy}>
           {fields.filter(field => field.type !== 'taskDuration').map(field => <div className="field-label" key={field.id}>
             {field.type !== 'boolean' && <span>{field.name}{field.required && <span className="required"> *</span>}</span>}
@@ -160,6 +158,54 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
       setRelated(null)
     }} />}
   </>
+}
+
+function DeleteConfirm({ entry, workspace, busy, remove, run, fail, cancel }: {
+  entry: Entry; workspace: Workspace; busy: boolean; remove?: (option?: DeleteOption) => Promise<void>
+  run: (action: () => Promise<void>) => Promise<void>; fail: (message: string) => void; cancel: () => void
+}) {
+  const [references, setReferences] = useState<DeleteReferences | null>(null)
+  const [mode, setMode] = useState<DeleteOption['mode'] | ''>('')
+  const [replacementId, setReplacementId] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    request<DeleteReferences>('/entities/' + entry.entityId + '/records/' + entry.id + '/references', 'GET', undefined, controller.signal)
+      .then(setReferences, issue => { if (!controller.signal.aborted) fail((issue as Error).message) })
+    return () => controller.abort()
+  }, [entry.entityId, entry.id, fail])
+
+  const sum = (groups: DeleteReferences['direct']) => groups.reduce((total, group) => total + group.count, 0)
+  const list = (groups: DeleteReferences['direct']) => groups.map(group => group.name).join(', ')
+  const linked = references ? sum(references.direct) : 0
+  const cascade = references ? sum(references.cascade) : 0
+  const tooMany = references !== null && cascade > references.limit
+  const options = workspace.records.filter(item => item.entityId === entry.entityId && item.id !== entry.id).map(item => ({
+    id: item.id, name: [item.values.code, entryTitle(item, workspace)].filter(Boolean).join(' · '),
+  }))
+  const choice: DeleteOption | undefined = mode === 'cascade' ? { mode, expected: cascade }
+    : mode === 'replace' && replacementId ? { mode, replacementId, expected: linked } : undefined
+  const ready = references !== null && (linked === 0 || choice !== undefined)
+  const confirm = linked === 0 ? 'Так, видалити' : mode === 'cascade' ? 'Видалити запис разом із пов’язаними'
+    : mode === 'replace' ? 'Замінити зв’язки й видалити запис' : 'Виберіть дію'
+
+  return <section className="delete-confirm" aria-label="Підтвердження видалення">
+    <p>Видалити запис «{entryTitle(entry, workspace)}» назавжди?</p>
+    {references === null && <p className="muted" role="status">Перевірка пов’язаних записів…</p>}
+    {linked > 0 && <>
+      <p role="status">Пов’язаних записів: {linked} ({list(references!.direct)})</p>
+      <label className="checkbox-label"><input type="radio" name="delete-mode" disabled={busy || tooMany} checked={mode === 'cascade'}
+        onChange={() => setMode('cascade')} />
+        <span>Видалити разом із пов’язаними записами{cascade > linked && ' (усього буде видалено ' + cascade + ': ' + list(references!.cascade) + ')'}
+          {tooMany && ' — недоступно: понад ' + references!.limit + ' записів'}</span></label>
+      <label className="checkbox-label"><input type="radio" name="delete-mode" disabled={busy} checked={mode === 'replace'}
+        onChange={() => setMode('replace')} /><span>Перепризначити пов’язані записи іншому запису цієї сутності</span></label>
+      {mode === 'replace' && <RelationSelect label="Новий запис для пов’язаних" options={options} value={replacementId}
+        change={value => setReplacementId(value ?? '')} />}
+    </>}
+    <div><button className="button outline small" type="button" disabled={busy} onClick={cancel}>Залишити запис</button>
+      {remove && <button className="button destructive small" type="button" disabled={busy || !ready}
+        onClick={() => void run(() => remove(linked === 0 ? undefined : choice))}>{confirm}</button>}</div>
+  </section>
 }
 
 function DurationInput({ field, values, text, change, clearDraft, format }: {

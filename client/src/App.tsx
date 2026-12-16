@@ -15,7 +15,7 @@ import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
 import { durationFormats, sidebarModes, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
 import { describeStat, statText } from './stats'
-import type { Definition, DurationFormat, Entity, Entry, Preferences, SidebarMode, SmartButton, Values, View, Workspace } from './model'
+import type { Definition, DeleteResult, DurationFormat, Entity, Entry, Preferences, SidebarMode, SmartButton, Values, View, Workspace } from './model'
 import { dateInputChecks, dateInputCorrections, defaultRules } from './dateBlocks'
 import type { DateInputRules } from './dateBlocks'
 import './App.css'
@@ -675,13 +675,18 @@ export default function App() {
         setDraft(null)
       }}
       duplicate={values => { create(draft.entity, values); setDuplicateKey(count => count + 1) }}
-      remove={async () => {
+      remove={async option => {
         const entry = draft.entry
         if (!entry) return
-        await request('/entities/' + draft.entity.id + '/records/' + entry.id + '?version=' + entry.version, 'DELETE')
-        setWorkspace(current => current && ({ ...current, records: current.records.filter(item => item.id !== entry.id) }))
+        const query = '?version=' + entry.version + (option ? '&mode=' + option.mode + '&expected=' + option.expected
+          + (option.replacementId ? '&replacementId=' + option.replacementId : '') : '')
+        const result = await request<DeleteResult | undefined>('/entities/' + draft.entity.id + '/records/' + entry.id + query, 'DELETE')
+        const deleted = new Set(result?.deleted ?? [entry.id])
+        const updated = new Map(result?.updated.map(item => [item.id, item] as const))
+        setWorkspace(current => current && ({ ...current, records: current.records
+          .filter(item => !deleted.has(item.id)).map(item => updated.get(item.id) ?? item) }))
         setDraft(null)
-        setNotice('Запис видалено')
+        setNotice(deleted.size > 1 ? 'Видалено записів: ' + deleted.size : 'Запис видалено')
       }} />}
     {settings && <PreferencesDialog preferences={workspace.preferences} previewAppearance={setAppearancePreview} close={() => {
       setAppearancePreview(null)
