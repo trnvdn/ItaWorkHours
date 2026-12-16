@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using static ItaWorkHours.WorkspaceRules;
 
@@ -96,6 +97,7 @@ internal static class WorkspaceApi
         api.MapPut("/entities/{entityId}/records/{id}", (string entityId, string id, RecordInput input, WorkspaceDb db) =>
             SaveRecord(entityId, id, input, db, false));
         api.MapDelete("/entities/{entityId}/records/{id}", DeleteRecord);
+        api.MapGet("/entities/{entityId}/records/{id}/references", RecordReferences);
     }
 
     private static async Task<IResult> SaveEntity(string id, EntityInput input, WorkspaceDb db, bool create)
@@ -182,23 +184,65 @@ internal static class WorkspaceApi
         return Results.Ok(row.ToDto());
     }
 
-    private static async Task<IResult> DeleteRecord(string entityId, string id, int version, WorkspaceDb db)
+    private static async Task<IResult> RecordReferences(string entityId, string id, WorkspaceDb db)
+    {
+        var row = await db.Records.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id);
+        if (row?.EntityId != entityId) return Results.NotFound();
+        var definitions = (await db.Entities.AsNoTracking().ToListAsync()).ToDictionary(x => x.Id, x => x.ToDto().Definition);
+        var index = ReferenceIndex((await db.Records.AsNoTracking().ToListAsync()).Select(x => x.ToDto()), definitions);
+        object Groups(IEnumerable<RecordDto> records) => records.GroupBy(x => x.EntityId)
+            .Select(x => new { entityId = x.Key, name = definitions[x.Key].Name, count = x.Count() }).ToArray();
+        return Results.Ok(new { direct = Groups(index[id]), cascade = Groups(CascadeSet(id, index).Values), limit = MaxCascade });
+    }
+
+    private static async Task<IResult> DeleteRecord(string entityId, string id, int version, string? mode,
+        string? replacementId, int? expected, WorkspaceDb db)
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
         var row = await db.Records.FindAsync(id);
         if (row?.EntityId != entityId) return Results.NotFound();
         CheckVersion(row.Version, version);
+        Require(mode is null or "cascade" or "replace", "Невідомий режим видалення.");
 
         var definitions = (await db.Entities.AsNoTracking().ToListAsync()).ToDictionary(x => x.Id, x => x.ToDto().Definition);
-        var records = (await db.Records.AsNoTracking().ToListAsync()).Select(x => x.ToDto())
-            .Where(x => x.Id != id).ToDictionary(x => x.Id);
-        foreach (var record in records.Values)
+        var rows = await db.Records.ToDictionaryAsync(x => x.Id);
+        var records = rows.Values.Select(x => x.ToDto()).ToDictionary(x => x.Id);
+        var index = ReferenceIndex(records.Values, definitions);
+        var direct = index[id].ToList();
+        if (direct.Count > 0 && mode is null)
+            throw new WorkspaceException($"Видалення заблоковано: на запис посилається сутність «{definitions[direct[0].EntityId].Name}».", 409);
+
+        var removed = new List<string> { id };
+        var updated = new List<RecordRow>();
+        if (mode == "cascade")
         {
-            try { ValidateValues(definitions[record.EntityId], record.Values, records); }
-            catch (WorkspaceException)
-            {
-                throw new WorkspaceException($"Видалення заблоковано: на запис посилається сутність «{definitions[record.EntityId].Name}».", 409);
-            }
+            var cascade = CascadeSet(id, index);
+            Require(expected is null || expected == cascade.Count, "Пов’язані записи вже змінено. Закрийте вікно й повторіть дію.", 409);
+            Require(cascade.Count <= MaxCascade,
+                $"Каскадне видалення зупинено: пов’язаних записів {cascade.Count}, дозволено не більше {MaxCascade}.", 409);
+            removed.AddRange(cascade.Keys);
+        }
+        else if (mode == "replace")
+        {
+            Require(expected is null || expected == direct.Count, "Пов’язані записи вже змінено. Закрийте вікно й повторіть дію.", 409);
+            Require(!string.IsNullOrEmpty(replacementId) && replacementId != id, "Виберіть інший запис для заміни.");
+            Require(records.TryGetValue(replacementId!, out var replacement) && replacement.EntityId == entityId,
+                "Запис для заміни має належати тій самій сутності.");
+        }
+
+        foreach (var removedId in removed) records.Remove(removedId);
+        foreach (var record in mode == "replace" ? direct : [])
+        {
+            var definition = definitions[record.EntityId];
+            var values = record.Values.ToDictionary(x => x.Key, x => x.Value);
+            foreach (var field in definition.Fields.Where(IsRelation).Where(x => values.ContainsKey(x.Id)))
+                values[field.Id] = values[field.Id].ValueKind == JsonValueKind.Array
+                    ? WorkspaceJson.Element(RelationIds(values[field.Id]).Select(x => x == id ? replacementId! : x).Distinct().ToArray())
+                    : values[field.Id].GetString() == id ? WorkspaceJson.Element(replacementId!) : values[field.Id];
+            var target = rows[record.Id];
+            target.Values = WorkspaceJson.Write(ValidateValues(definition, values, records));
+            target.Version++;
+            updated.Add(target);
         }
         foreach (var (key, definition) in definitions)
         {
@@ -209,10 +253,10 @@ internal static class WorkspaceApi
             }
         }
 
-        db.Records.Remove(row);
+        db.Records.RemoveRange(removed.Select(x => rows[x]));
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
-        return Results.NoContent();
+        return mode is null ? Results.NoContent() : Results.Ok(new { deleted = removed, updated = updated.Select(x => x.ToDto()) });
     }
 
     private static void CheckVersion(int current, int? expected) =>
