@@ -333,7 +333,9 @@ td[data-align=right] .relation-list { justify-content: flex-end; }
 .relation-create { justify-content: flex-start; color: var(--color-accent); font-weight: 700; }
 .relation-empty { padding: var(--space-xs) var(--space-xs); color: var(--color-muted); }
 .delete-confirm { display: grid; gap: var(--space-xs); border-radius: var(--radius-control); background: var(--color-danger-soft); padding: var(--space-sm); color: var(--color-danger); font-size: var(--text-sm); }
-.delete-confirm > div { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
+.delete-confirm > div:last-child { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
+.delete-confirm input[type=radio] { flex: 0 0 auto; width: 16px; min-height: 0; height: 16px; margin: 0; padding: 0; cursor: pointer; accent-color: var(--color-danger); }
+.delete-confirm .checkbox-label { align-items: flex-start; font-weight: 400; color: inherit; }
 
 @media (max-width: 1024px) {
   .layout { grid-template-columns: 186px minmax(0, 1fr); }

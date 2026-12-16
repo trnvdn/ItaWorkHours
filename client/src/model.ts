@@ -234,3 +234,8 @@ export function selectEntries(entity: Entity, view: View, search: string, worksp
   })
   return entries
 }
+
+export type ReferenceGroup = { entityId: string; name: string; count: number }
+export type DeleteReferences = { direct: ReferenceGroup[]; cascade: ReferenceGroup[]; limit: number }
+export type DeleteOption = { mode: 'cascade' | 'replace'; replacementId?: string; expected: number }
+export type DeleteResult = { deleted: string[]; updated: Entry[] }
