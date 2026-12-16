@@ -33,6 +33,7 @@ export function SchemaEditor({ entity, workspace, close, save }: {
           filters: (view.filters ?? []).filter(filter => filter.fieldId !== id),
           stats: view.stats?.filter(stat => stat.fieldId !== id && stat.dateFieldId !== id)
             .map(stat => ({ ...stat, filters: stat.filters?.filter(filter => filter.fieldId !== id) })),
+          columnStyles: view.columnStyles && Object.fromEntries(Object.entries(view.columnStyles).filter(([column]) => column !== id)),
         }
       }),
     }))

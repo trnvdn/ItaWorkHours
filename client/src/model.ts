@@ -3,6 +3,7 @@ import { convertViewTime } from './viewTimeZone'
 import type { ViewTimeZone } from './viewTimeZone'
 import type { Appearance } from './appearance'
 import type { DateInputRules } from './dateBlocks'
+import type { ColumnStyle } from './columnStyle'
 import type { ShortcutBindings } from './shortcuts'
 
 export const fieldTypes = {
@@ -26,7 +27,7 @@ export type Filter = { fieldId: string; operator: Operator; value?: Value }
 export type View = {
   id: string; name: string; columns: string[]; groupBy?: string | null
   sortBy?: string | null; descending?: boolean; filters?: Filter[] | null; matchAny?: boolean
-  timeZone?: ViewTimeZone | null; stats?: Stat[] | null
+  timeZone?: ViewTimeZone | null; stats?: Stat[] | null; columnStyles?: Record<string, ColumnStyle> | null
 }
 export const aggregations = {
   count: 'Кількість', sum: 'Сума', avg: 'Середнє', min: 'Мінімум', max: 'Максимум', distinct: 'Унікальних значень',

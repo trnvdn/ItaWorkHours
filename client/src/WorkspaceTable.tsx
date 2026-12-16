@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
 import { displayValue, durationText, entryValue, getValue, isBlank } from './model'
+import { appearancePalette, defaultAppearance } from './appearance'
+import { columnAttrs } from './columnStyle'
 import type { Entity, Entry, Field, SmartButton, Value, Values, View, Workspace } from './model'
 import type { ViewTimeZone } from './viewTimeZone'
 import { convertViewTime } from './viewTimeZone'
@@ -63,6 +65,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
     workspace.preferences.columnWidths?.[entity.id + '/' + view.id] ?? {})
   const drag = useRef<{ x: number; width: number } | null>(null)
   const inlineForm = useRef<HTMLFormElement>(null)
+  const surface = appearancePalette(workspace.preferences.appearance ?? defaultAppearance)
   const columns = view.columns.map(id => entity.definition.fields.find(field => field.id === id)).filter(field => field !== undefined)
   const groupField = entity.definition.fields.find(field => field.id === view.groupBy)
   const durationField = entity.definition.fields.find(field => field.type === 'duration')
@@ -171,7 +174,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
         if (event.target instanceof Element && !event.target.closest('button, a')) event.currentTarget.focus()
       }}>
       {columns.map(field => <td key={field.id} data-type={field.type} data-label={field.name}
-      data-title={field.id === entity.definition.titleFieldId || undefined}>
+      data-title={field.id === entity.definition.titleFieldId || undefined} {...columnAttrs(view.columnStyles?.[field.id], 'cell', surface)}>
       <Cell field={field} entry={entry} entity={entity} workspace={workspace} edit={edit} timeZone={view.timeZone} />
     </td>)}
       <td className="row-tools">
@@ -207,7 +210,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
     <div className="table-scroll">
       <table ref={tableRef} style={{ minWidth: columns.reduce((sum, field) => sum + (widths[field.id] ?? defaultColumnWidth(field)), 84) }}>
         <colgroup>{columns.map(field => <col key={field.id} style={{ width: widths[field.id] ?? defaultColumnWidth(field) }} />)}<col style={{ width: 84 }} /></colgroup>
-        <thead><tr>{columns.map(field => <th key={field.id} scope="col">
+        <thead><tr>{columns.map(field => <th key={field.id} scope="col" {...columnAttrs(view.columnStyles?.[field.id], 'head', surface)}>
           {field.name}{view.sortBy === field.id && (view.descending ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
           <div className="column-resize" role="separator" aria-orientation="vertical" aria-label={'Ширина колонки ' + field.name}
             aria-valuemin={96} aria-valuenow={widths[field.id] ?? defaultColumnWidth(field)} tabIndex={0}
