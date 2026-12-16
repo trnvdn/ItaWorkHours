@@ -9,7 +9,7 @@ import { WorkspaceTable } from './WorkspaceTable'
 import { AppearanceEditor } from './AppearanceEditor'
 import { ShortcutEditor } from './ShortcutEditor'
 import { ItaSettingsEditor } from './ItaSettingsEditor'
-import { bindingLabel, canInvokeWhileTyping, defaultBindings, findShortcut } from './shortcuts'
+import { bindingLabel, canInvokeWhileTyping, findShortcut, resolveBindings } from './shortcuts'
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
 import { durationFormats, sidebarModes, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
@@ -190,6 +190,18 @@ function ViewSummary({ entity, records, filtered, view, durationFormat, workspac
   </div>
 }
 
+const sortEntities = (entities: Entity[]) => [...entities].sort((a, b) =>
+  Number(b.id === 'journal') - Number(a.id === 'journal') || Number(b.id === 'tasks') - Number(a.id === 'tasks'))
+
+function relatedRecordId(entity: Entity, entry: Entry, targetId: string, workspace: Workspace) {
+  for (const field of entity.definition.fields) {
+    if ((field.type !== 'relation' && field.type !== 'multiRelation') || field.targetEntityId !== targetId) continue
+    const value = entry.values[field.id]
+    const id = Array.isArray(value) ? value[0] : value
+    if (typeof id === 'string' && workspace.records.some(row => row.id === id && row.entityId === targetId)) return id
+  }
+}
+
 export default function App() {
   const [workspace, replaceWorkspace] = useState<Workspace | null>(null)
   const workspaceRevision = useRef(0)
@@ -207,6 +219,7 @@ export default function App() {
   const [viewDraft, setViewDraft] = useState<{ view: View; existing: boolean } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [duplicateKey, setDuplicateKey] = useState(0)
+  const [revealCount, setRevealCount] = useState(0)
   const [settings, setSettings] = useState(false)
   const [appearancePreview, setAppearancePreview] = useState<Appearance | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -292,8 +305,13 @@ export default function App() {
   const dialogOpen = !!(schema || viewDraft || draft || settings)
   const compactWidth = workspace?.preferences.compactWidth ?? false
   useLayoutEffect(() => {
-    if (!dialogOpen) recordsTable.current?.querySelector<HTMLTableRowElement>('tr[data-selected]')?.focus({ preventScroll: true })
-  }, [entity?.id, view?.id, dialogOpen])
+    if (dialogOpen) return
+    const row = recordsTable.current?.querySelector<HTMLTableRowElement>('tr[data-selected]')
+    if (!row) return
+    row.focus({ preventScroll: true })
+    const { top, bottom, height } = row.getBoundingClientRect()
+    if (top < 64 || bottom > innerHeight) scrollBy({ top: top + height / 2 - innerHeight / 2 })
+  }, [entity?.id, view?.id, dialogOpen, revealCount])
 
   function selectEntity(id: string) {
     setEntityId(id)
@@ -309,11 +327,32 @@ export default function App() {
     const target = workspace?.entities.find(item => item.id === entry.entityId)
     if (target) setDraft({ entity: target, entry, values: entry.values, confirmDelete })
   }
+  function showEntry(id: string, target: Entity, targetView: View, query: string, records: Entry[], hiddenNotice: string) {
+    if (!workspace) return
+    setSelectedEntryId(id)
+    setRevealCount(count => count + 1)
+    const visible = selectEntries(target, targetView, workspace.preferences.search ? query : '', { ...workspace, records }, today(instant))
+    if (!visible.some(item => item.id === id)) setNotice(hiddenNotice)
+  }
+  function goToEntity(id: string) {
+    const target = workspace?.entities.find(item => item.id === id)
+    const targetView = target && (target.definition.views.find(item => item.id === viewIds[id]) ?? target.definition.views[0])
+    const related = workspace && entity && selectedEntry && target && id !== entity.id
+      ? relatedRecordId(entity, selectedEntry, id, workspace) : undefined
+    selectEntity(id)
+    if (workspace && target && targetView && related) showEntry(related, target, targetView, '', workspace.records,
+      'Пов’язаний запис приховано фільтрами подання «' + targetView.name + '»')
+  }
+  function showSaved(saved: Entry, target: Entity, targetView: View, query: string) {
+    if (!workspace) return
+    showEntry(saved.id, target, targetView, query, [...workspace.records.filter(row => row.id !== saved.id), saved],
+      'Запис збережено, але подання «' + targetView.name + '» або пошук його не показують')
+  }
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!workspace?.preferences.shortcuts || event.defaultPrevented) return
     const action = findShortcut(workspace.preferences.shortcutBindings, event)
-    if (!action || (event.repeat && action !== 'next' && action !== 'previous')) return
+    if (!action || (event.repeat && action !== 'next' && action !== 'previous' && action !== 'rowNext' && action !== 'rowPrevious')) return
     const editing = event.target instanceof HTMLElement && !!event.target.closest('input, textarea, select, [contenteditable]')
 
     if (action === 'save') {
@@ -335,9 +374,27 @@ export default function App() {
       setSearch('')
       return
     }
+    if ((action === 'nextEntity' || action === 'previousEntity') && workspace.entities.length > 1 && entity
+      && (!editing || event.target === searchInput.current) && !(event.target instanceof Element && event.target.closest('.inline-record-form'))) {
+      event.preventDefault()
+      const ordered = sortEntities(workspace.entities)
+      const index = ordered.findIndex(item => item.id === entity.id)
+      goToEntity(ordered[(index + (action === 'nextEntity' ? 1 : ordered.length - 1)) % ordered.length].id)
+      return
+    }
     if (editing) return
 
     switch (action) {
+      case 'rowNext':
+      case 'rowPrevious': {
+        const rows = Array.from(recordsTable.current?.querySelectorAll<HTMLTableRowElement>('tr[data-record-row]') ?? [])
+        const index = event.target instanceof HTMLTableRowElement ? rows.indexOf(event.target) : -1
+        const target = rows[index + (action === 'rowNext' ? 1 : -1)]
+        if (index < 0 || !target) break
+        event.preventDefault()
+        target.focus()
+        break
+      }
       case 'next':
       case 'previous': {
         const rows = Array.from(recordsTable.current?.querySelectorAll<HTMLTableRowElement>('tr[data-record-row]') ?? [])
@@ -380,7 +437,7 @@ export default function App() {
       case 'journal':
       case 'tasks':
         event.preventDefault()
-        selectEntity(action)
+        goToEntity(action)
         break
       case 'view':
         if (view) {
@@ -466,10 +523,9 @@ export default function App() {
   </main>
 
   const records = workspace.records.filter(row => row.entityId === entity.id)
-  const searchShortcut = (workspace.preferences.shortcutBindings ?? defaultBindings).search[0]
+  const searchShortcut = resolveBindings(workspace.preferences.shortcutBindings).search[0]
   const activeFilters = view.filters?.length ?? 0
-  const sortedEntities = [...workspace.entities].sort((a, b) =>
-    Number(b.id === 'journal') - Number(a.id === 'journal') || Number(b.id === 'tasks') - Number(a.id === 'tasks'))
+  const sortedEntities = sortEntities(workspace.entities)
   const rail = sidebarMode !== 'open' && !(sidebarMode === 'hover' && peek)
   const railTitle = (text: string) => rail ? text : undefined
   return <div className={'layout' + (sidebarMode !== 'open' ? ' sidebar-' + sidebarMode : '')}>
@@ -549,7 +605,11 @@ export default function App() {
           <WorkspaceTable key={entity.id + '/' + view.id} entity={entity} view={view} workspace={workspace} entries={filtered} allCount={records.length}
             selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable}
             saveWidth={(fieldId, width) => void saveTableLayout({ viewKey: entity.id + '/' + view.id, fieldId, width })}
-            create={() => create()} edit={edit} saveInline={(values, entry) => saveEntry(entity, values, entry)}
+            create={() => create()} edit={edit} saveInline={async (values, entry) => {
+              const saved = await saveEntry(entity, values, entry)
+              showSaved(saved, entity, view, search)
+              return saved
+            }}
             runButton={(row, button) => void runButton(row, button)} busy={working} />
           {records.length > 0 && workspace.preferences.buttons && entity.definition.buttons.length > 0 && <footer className="data-footer">
             <span><Zap size={14} /> Дії доступні в меню запису</span></footer>}
@@ -571,11 +631,13 @@ export default function App() {
       }} />}
     {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)} createTask={saveEntry}
       save={async values => {
-        await saveEntry(draft.entity, values, draft.entry)
+        const saved = await saveEntry(draft.entity, values, draft.entry)
         if (!draft.entry && draft.entity.id !== entity.id) {
+          const target = draft.entity.definition.views[0]
           selectEntity(draft.entity.id)
-          setViewIds(current => ({ ...current, [draft.entity.id]: draft.entity.definition.views[0].id }))
-        }
+          setViewIds(current => ({ ...current, [draft.entity.id]: target.id }))
+          showSaved(saved, draft.entity, target, '')
+        } else showSaved(saved, entity, view, search)
         setDraft(null)
       }}
       duplicate={values => { create(draft.entity, values); setDuplicateKey(count => count + 1) }}
