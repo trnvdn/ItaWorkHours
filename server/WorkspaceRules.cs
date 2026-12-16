@@ -289,6 +289,36 @@ internal static class WorkspaceRules
     private static bool ParseDateTime(string? text, out DateTime date) =>
         DateTime.TryParseExact(text, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 
+    public const int MaxCascade = 5000;
+
+    public static bool IsRelation(FieldDefinition field) => field.Type is "relation" or "multiRelation";
+
+    public static IEnumerable<string> RelationIds(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => [value.GetString()!],
+        JsonValueKind.Array => value.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!),
+        _ => []
+    };
+
+    // Target record id -> records whose relation or multiRelation fields point to it (self-references excluded).
+    public static ILookup<string, RecordDto> ReferenceIndex(IEnumerable<RecordDto> records,
+        IReadOnlyDictionary<string, EntityDefinition> definitions) =>
+        records.SelectMany(record => definitions[record.EntityId].Fields.Where(IsRelation)
+                .SelectMany(field => record.Values.TryGetValue(field.Id, out var value) ? RelationIds(value) : [])
+                .Where(target => target != record.Id).Distinct().Select(target => (target, record)))
+            .ToLookup(x => x.target, x => x.record);
+
+    // The record plus everything that transitively points to it; the walk is cycle-safe.
+    public static Dictionary<string, RecordDto> CascadeSet(string id, ILookup<string, RecordDto> index)
+    {
+        var found = new Dictionary<string, RecordDto>();
+        var queue = new Queue<string>([id]);
+        while (queue.TryDequeue(out var current))
+            foreach (var record in index[current].Where(x => x.Id != id && found.TryAdd(x.Id, x)))
+                queue.Enqueue(record.Id);
+        return found;
+    }
+
     public static Dictionary<string, JsonElement> ValidateValues(EntityDefinition definition,
         Dictionary<string, JsonElement> values, IReadOnlyDictionary<string, RecordDto> records)
     {
