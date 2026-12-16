@@ -42,9 +42,12 @@ export type Preferences = Record<keyof typeof preferenceLabels, boolean> & {
   use12HourClock: boolean; appearance?: Appearance | null; shortcutBindings?: ShortcutBindings | null
   compactWidth?: boolean; columnWidths?: Record<string, Record<string, number>> | null
   durationFormat?: DurationFormat
+  sidebarMode?: SidebarMode
 }
 export const durationFormats = { decimal: '1.5', words: '1 година 30 хв', combined: '1 година 30 хв (1.5)' } as const
 export type DurationFormat = keyof typeof durationFormats
+export const sidebarModes = { open: 'Завжди відкрита', collapsed: 'Завжди згорнута (лише іконки)', hover: 'Згорнута, розкривається при наведенні' } as const
+export type SidebarMode = keyof typeof sidebarModes
 export type Workspace = { entities: Entity[]; records: Entry[]; preferences: Preferences }
 
 export async function request<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, extraHeaders?: HeadersInit): Promise<T> {
