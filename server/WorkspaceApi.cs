@@ -116,6 +116,13 @@ internal static class WorkspaceApi
 
         var currentTypes = definition.Fields.ToDictionary(x => x.Id, x => x);
         var oldFields = row?.ToDto().Definition.Fields ?? [];
+        foreach (var field in definition.Fields.Where(x => x.Required && x.Type is not ("boolean" or "duration" or "taskDuration")))
+        {
+            if (oldFields.Any(old => old.Id == field.Id && old.Required)) continue;
+            var missing = recordRows.Count(x => x.EntityId == id && Blank(records[x.Id].Values.GetValueOrDefault(field.Id)));
+            if (missing > 0)
+                throw new WorkspaceException($"Поле «{field.Name}» не можна зробити обов’язковим: записів без значення — {missing}. Заповніть їх або залиште поле необов’язковим.", 409);
+        }
         foreach (var recordRow in recordRows.Where(x => x.EntityId == id))
         {
             var values = records[recordRow.Id].Values;
@@ -158,6 +165,8 @@ internal static class WorkspaceApi
         var records = (await db.Records.AsNoTracking().ToListAsync()).ToDictionary(x => x.Id, x => x.ToDto());
         var values = ValidateValues(entity.ToDto().Definition,
             input.Values ?? throw new WorkspaceException("Вкажіть значення полів."), records);
+        Require(values.Values.Any(value => value.ValueKind != System.Text.Json.JsonValueKind.False),
+            "Не можна зберегти порожній запис. Заповніть хоча б одне поле.");
 
         if (row is null)
         {
