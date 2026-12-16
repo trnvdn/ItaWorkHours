@@ -126,6 +126,7 @@ td[data-type=longText] { white-space: pre-wrap; }
 .row-menu button { display: flex; align-items: center; gap: var(--space-xs); width: 100%; min-height: 34px; padding-inline: var(--space-xs);
   border: 0; background: transparent; color: var(--color-ink); text-align: left; font-size: var(--text-sm); }
 .row-menu button:hover { background: var(--color-control); }
+.row-menu button.danger { color: var(--color-danger); }
 .empty-state { min-height: 200px; display: grid; place-content: center; justify-items: center; gap: var(--space-xs);
   padding: var(--space-lg) var(--space-md); text-align: center; }
 .empty-icon { color: var(--color-muted); }

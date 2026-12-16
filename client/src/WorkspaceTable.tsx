@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Zap } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
 import { displayValue, durationText, entryValue, getValue } from './model'
 import type { Entity, Entry, Field, SmartButton, Value, Values, View, Workspace } from './model'
@@ -46,7 +46,7 @@ function Cell({ field, entry, entity, workspace, edit, timeZone }: {
 
 export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef }: {
   entity: Entity; view: View; workspace: Workspace; entries: Entry[]; allCount: number
-  create: () => void; edit: (entry: Entry) => void; runButton: (entry: Entry, button: SmartButton) => void; busy: boolean
+  create: () => void; edit: (entry: Entry, confirmDelete?: boolean) => void; runButton: (entry: Entry, button: SmartButton) => void; busy: boolean
   saveInline: (values: Values, entry?: Entry) => Promise<Entry>
   saveWidth: (fieldId: string, width: number) => void
   selectedEntryId: string | null; selectEntry: (id: string | null) => void
@@ -178,6 +178,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
             }}><Copy size={14} /> Копіювати опис задачі</button>}
             {actions.map(button => <button key={button.id} disabled={busy} onClick={() => { setMenu(null); runButton(entry, button) }}>
               <Zap size={14} /> {button.name}</button>)}
+            <button className="danger" onClick={() => { setMenu(null); edit(entry, true) }}><Trash2 size={14} /> Видалити</button>
           </div>
         </>, document.body)}
       </td>
