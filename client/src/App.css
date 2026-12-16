@@ -169,6 +169,10 @@ td[data-align=right] .relation-list { justify-content: flex-end; }
 .modal { margin: auto; width: min(560px, calc(100% - var(--space-lg))); padding: 0; max-height: calc(100dvh - 26px); color: inherit; background: var(--color-surface); border: 1px solid var(--color-rule); border-radius: var(--radius-control);  }
 .modal-wide { width: min(780px, calc(100% - var(--space-lg))); }
 .modal::backdrop { background: var(--color-scrim); }
+.modal[data-moved]::backdrop { background: transparent; }
+.modal-header { cursor: grab; touch-action: none; user-select: none; }
+.modal-header.dragging { cursor: grabbing; }
+.modal-header:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .modal-inner { display: flex; flex-direction: column; max-height: calc(100dvh - 28px); }
 .modal form { display: flex; flex-direction: column; min-height: 0; }
 .modal-header, .modal-footer { display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm) var(--space-md); gap: var(--space-xs); flex: 0 0 auto; }
