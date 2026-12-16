@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef } from 'react'
-import type { ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import type { PointerEvent, ReactNode } from 'react'
 import { BookOpen, CalendarDays, ClipboardList, Folder, Tag, Users, X } from 'lucide-react'
 import { entryTitle } from './model'
 import { DateInput } from './DateInput'
@@ -14,21 +14,73 @@ export function EntityIcon({ name, size = 18 }: { name: string; size?: number })
   return <Icon size={size} aria-hidden="true" />
 }
 
+const moveStep = 16
+const moveHint = 'Перетягніть, щоб перемістити; Alt+стрілки — зсув на 16 px; подвійний клік — повернути на місце'
+
 export function Modal({ title, close, children, wide }: { title: string; close: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   const backdropPressed = useRef(false)
+  const drag = useRef<{ id: number; x: number; y: number; ox: number; oy: number } | null>(null)
+  const [offset, setOffset] = useState({ x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
   const titleId = useId()
   useEffect(() => {
     const dialog = ref.current
     dialog?.showModal()
-    dialog?.querySelector<HTMLElement>('input:not([type=checkbox]), textarea, select')?.focus()
+    const field = dialog?.querySelector<HTMLElement>('input:not([type=checkbox]), textarea, select')
+    // The focusable title bar must not take the first focus: keep it on the field or on the close button as before.
+    const initial = field ?? dialog?.querySelector<HTMLElement>('.modal-header button')
+    initial?.focus()
   }, [])
+  // Keeps the dialog reachable: at least 160px of it horizontally and all of it vertically (it never exceeds the viewport height) inside the viewport.
+  const clamp = useCallback((x: number, y: number, from: { x: number; y: number }) => {
+    const dialog = ref.current
+    if (!dialog) return { x, y }
+    const rect = dialog.getBoundingClientRect()
+    const baseLeft = rect.left - from.x, baseTop = rect.top - from.y
+    const keep = Math.min(160, rect.width)
+    return {
+      x: Math.min(Math.max(x, keep - rect.width - baseLeft), window.innerWidth - keep - baseLeft),
+      y: Math.max(-baseTop, Math.min(y, window.innerHeight - rect.height - baseTop)),
+    }
+  }, [])
+  useEffect(() => {
+    const onResize = () => setOffset(o => { const n = clamp(o.x, o.y, o); return n.x === o.x && n.y === o.y ? o : n })
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [clamp])
+  const stopDrag = (event: PointerEvent<HTMLElement>) => { if (drag.current?.id === event.pointerId) { drag.current = null; setDragging(false) } }
+  const interactive = (target: EventTarget) => target instanceof Element && target.closest('button, input, select, textarea, a')
   return <dialog ref={ref} className={wide ? 'modal modal-wide' : 'modal'} aria-labelledby={titleId}
+    data-moved={offset.x !== 0 || offset.y !== 0 || dragging ? '' : undefined}
+    style={{ translate: `${offset.x}px ${offset.y}px` }}
     onCancel={event => { event.preventDefault(); close() }}
     onPointerDown={event => { backdropPressed.current = event.target === event.currentTarget }}
     onClick={event => { if (backdropPressed.current && event.target === event.currentTarget) close() }}>
     <div className="modal-inner">
-      <header className="modal-header"><h2 id={titleId}>{title}</h2>
+      <header className={dragging ? 'modal-header dragging' : 'modal-header'} tabIndex={0} title={moveHint}
+        onPointerDown={event => {
+          if (event.button !== 0 || interactive(event.target)) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y }
+          setDragging(true)
+        }}
+        onPointerMove={event => {
+          const d = drag.current
+          if (d?.id === event.pointerId) setOffset(clamp(d.ox + event.clientX - d.x, d.oy + event.clientY - d.y, offset))
+        }}
+        onPointerUp={stopDrag}
+        onPointerCancel={stopDrag}
+        onDoubleClick={event => { if (!interactive(event.target)) setOffset({ x: 0, y: 0 }) }}
+        onKeyDown={event => {
+          if (event.target !== event.currentTarget || !event.altKey) return
+          const dx = event.key === 'ArrowLeft' ? -moveStep : event.key === 'ArrowRight' ? moveStep : 0
+          const dy = event.key === 'ArrowUp' ? -moveStep : event.key === 'ArrowDown' ? moveStep : 0
+          if (!dx && !dy) return
+          event.preventDefault()
+          setOffset(clamp(offset.x + dx, offset.y + dy, offset))
+        }}>
+        <h2 id={titleId}>{title}</h2>
         <button className="button icon ghost" onClick={close} aria-label="Закрити"><X size={19} /></button></header>
       {children}
     </div>
