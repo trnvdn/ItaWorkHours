@@ -12,12 +12,13 @@ import { ItaSettingsEditor } from './ItaSettingsEditor'
 import { bindingLabel, canInvokeWhileTyping, defaultBindings, findShortcut } from './shortcuts'
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
-import { durationFormats, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
-import type { Definition, DurationFormat, Entity, Entry, Preferences, SmartButton, Values, View, Workspace } from './model'
+import { durationFormats, sidebarModes, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
+import type { Definition, DurationFormat, Entity, Entry, Preferences, SidebarMode, SmartButton, Values, View, Workspace } from './model'
 import './App.css'
 
 const settingsHelp = {
   appearance: 'Змінює кольори застосунку. Вибери готову тему або налаштуй власну палітру. Наприклад, для темного фону вибери «Графіт».',
+  sidebar: 'Керує лівою панеллю з сутностями. Наприклад, «Згорнута, розкривається при наведенні» лишає вузьку смугу з іконками, а повну панель показує над таблицею, коли на неї наводиш курсор або переходиш клавіатурою.',
   clock: 'Змінює вигляд часу у формах і таблицях одразу після вибору. Наприклад, 16:30 стане 04:30 PM. У базі час зберігається у 24-годинному форматі.',
   search: 'Показує поле пошуку над таблицею. Наприклад, введи код ITA або слово з опису, щоб знайти запис.',
   totals: 'Показує кількість записів і сумарну тривалість. Наприклад, два записи по 45 хв дадуть підсумок 1 год 30 хв.',
@@ -25,7 +26,7 @@ const settingsHelp = {
   shortcuts: 'Комбінації працюють незалежно від розкладки. Наприклад, стандартна клавіша N відкриває новий запис і в українській розкладці, де вона друкує «т».',
   collapseGroups: 'Додає стрілки для згортання груп у поданнях із групуванням. Наприклад, можна сховати записи по завершеній задачі й залишити її заголовок.',
   duplicate: 'Додає кнопку копіювання у формі редагування. Наприклад, можна створити новий запис із тим самим описом і задачею та змінити його час.',
-} satisfies Record<keyof typeof preferenceLabels | 'clock' | 'appearance', string>
+} satisfies Record<keyof typeof preferenceLabels | 'clock' | 'appearance' | 'sidebar', string>
 
 function SettingsHelp({ label, text }: { label: string; text: string }) {
   const id = useId()
@@ -116,6 +117,18 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
             {Object.entries(durationFormats).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </div>
+        <div className="field-label">
+          <div className="preference-row">
+            <label htmlFor={formId + '-sidebar'}>Ліва панель</label>
+            <SettingsHelp label="Ліва панель" text={settingsHelp.sidebar} />
+          </div>
+          <select id={formId + '-sidebar'} value={values.sidebarMode ?? 'open'} onChange={event => {
+            const sidebarMode = event.target.value as SidebarMode
+            setValues(current => ({ ...current, sidebarMode }))
+          }}>
+            {Object.entries(sidebarModes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </div>
         {Object.entries(preferenceLabels).filter(([key]) => key !== 'shortcuts').map(([key, label]) => {
           const field = key as keyof typeof preferenceLabels
           const id = formId + '-' + field
@@ -186,6 +199,15 @@ export default function App() {
   const [settings, setSettings] = useState(false)
   const [appearancePreview, setAppearancePreview] = useState<Appearance | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [peek, setPeek] = useState(false)
+  const peekTimer = useRef<number>(undefined)
+  const sidebarMode = workspace?.preferences.sidebarMode ?? 'open'
+  useEffect(() => () => window.clearTimeout(peekTimer.current), [])
+  function peekSidebar(show: boolean) {
+    window.clearTimeout(peekTimer.current)
+    if (!show) setPeek(false)
+    else peekTimer.current = window.setTimeout(() => setPeek(true), 150)
+  }
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -437,21 +459,27 @@ export default function App() {
   const activeFilters = view.filters?.length ?? 0
   const sortedEntities = [...workspace.entities].sort((a, b) =>
     Number(b.id === 'journal') - Number(a.id === 'journal') || Number(b.id === 'tasks') - Number(a.id === 'tasks'))
-  return <div className="layout">
+  const rail = sidebarMode !== 'open' && !(sidebarMode === 'hover' && peek)
+  const railTitle = (text: string) => rail ? text : undefined
+  return <div className={'layout' + (sidebarMode !== 'open' ? ' sidebar-' + sidebarMode : '')}>
     {mobileOpen && <button className="mobile-scrim" aria-label="Закрити навігацію" onClick={() => setMobileOpen(false)} />}
-    <aside className={'sidebar' + (mobileOpen ? ' mobile-open' : '')}>
-      <div className="brand"><div className="brand-icon"><Clock3 size={19} /></div><strong>ITA WorkHours</strong></div>
-      <div className="nav-heading"><span>Сутності</span>
+    <aside className={'sidebar' + (mobileOpen ? ' mobile-open' : '') + (rail ? ' rail' : '')}
+      onMouseEnter={sidebarMode === 'hover' ? () => peekSidebar(true) : undefined}
+      onMouseLeave={sidebarMode === 'hover' ? () => peekSidebar(false) : undefined}
+      onFocus={sidebarMode === 'hover' ? event => { if (event.target.matches(':focus-visible')) peekSidebar(true) } : undefined}
+      onBlur={sidebarMode === 'hover' ? event => { if (!event.currentTarget.contains(event.relatedTarget)) peekSidebar(false) } : undefined}>
+      <div className="brand" title={railTitle('ITA WorkHours')}><div className="brand-icon"><Clock3 size={19} /></div><strong>ITA WorkHours</strong></div>
+      <div className="nav-heading"><span className="nav-label">Сутності</span>
         <button className="button icon ghost" title="Нова сутність" aria-label="Нова сутність" onClick={() => { setMobileOpen(false); setSchema(freshEntity()) }}><Plus size={17} /></button></div>
       <nav aria-label="Сутності" className="entity-nav">
         {sortedEntities.map(item => <button key={item.id} className={item.id === entity.id ? 'current' : ''}
-          aria-current={item.id === entity.id ? 'page' : undefined} onClick={() => selectEntity(item.id)}>
+          aria-current={item.id === entity.id ? 'page' : undefined} title={railTitle(item.definition.name)} onClick={() => selectEntity(item.id)}>
           <EntityIcon name={item.definition.icon} /><span>{item.definition.name}</span>
         </button>)}
       </nav>
       <div className="sidebar-footer">
-        <button className="button ghost" onClick={() => { setMobileOpen(false); setSettings(true) }}><Settings2 size={17} /> Налаштування</button>
-        <div className="storage"><Database size={15} /> Локальна SQLite</div>
+        <button className="button ghost" title={railTitle('Налаштування')} onClick={() => { setMobileOpen(false); setSettings(true) }}><Settings2 size={17} /> <span>Налаштування</span></button>
+        <div className="storage" title={railTitle('Локальна SQLite')}><Database size={15} /> <span>Локальна SQLite</span></div>
       </div>
     </aside>
     <div className="main-layout">

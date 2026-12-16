@@ -338,3 +338,20 @@ td[data-type=longText] { white-space: pre-wrap; }
   .table-scroll tbody tr:is(.inline-edit-row, .inline-add-row) > td:first-child { padding-right: 0; }
 }
 
+@media (min-width: 721px) {
+  .layout.sidebar-collapsed, .layout.sidebar-hover { grid-template-columns: 60px minmax(0, 1fr); }
+  .sidebar-collapsed .sidebar, .sidebar-hover .sidebar { width: 216px; padding-inline: 11px; overflow: hidden;
+    transition: width .18s ease, box-shadow .18s ease; }
+  .sidebar-collapsed .sidebar.rail, .sidebar-hover .sidebar.rail { width: 60px; }
+  .sidebar-hover .sidebar:not(.rail) { box-shadow: 6px 0 24px var(--color-scrim); }
+  .sidebar.rail .nav-label, .sidebar.rail .brand strong { display: none; }
+  .sidebar.rail .entity-nav button span, .sidebar.rail .sidebar-footer > button > span, .sidebar.rail .storage > span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .sidebar.rail .nav-heading, .sidebar.rail .storage { justify-content: center; padding-inline: 0; }
+  .sidebar.rail .sidebar-footer > button, .sidebar.rail .entity-nav button { justify-content: center; padding-inline: 0; }
+  .sidebar.rail .entity-nav button { border-left-color: transparent; }
+  .sidebar.rail .entity-nav button.current { box-shadow: inset 2px 0 var(--color-accent); }
+}
+@media (min-width: 721px) and (prefers-reduced-motion: reduce) {
+  .sidebar-collapsed .sidebar, .sidebar-hover .sidebar { transition: none; }
+}
