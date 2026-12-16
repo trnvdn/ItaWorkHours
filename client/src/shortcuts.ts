@@ -16,6 +16,7 @@ export const shortcutActions = {
   view: { label: 'Налаштувати поточне подання', keys: ['KeyV'] },
   save: { label: 'Зберегти відкриту форму', keys: ['Ctrl+Enter', 'Ctrl+NumpadEnter', 'Meta+Enter', 'Meta+NumpadEnter'] },
   settings: { label: 'Відкрити налаштування', keys: ['Shift+Slash'] },
+  copyField: { label: 'Копіювати налаштоване поле запису', keys: ['Ctrl+KeyC'] },
 } as const
 
 export type ShortcutAction = keyof typeof shortcutActions

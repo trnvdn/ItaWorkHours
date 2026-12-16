@@ -50,6 +50,7 @@ export function ShortcutEditor({ bindings, change }: {
     {error && <p className="error-notice" role="alert">{error}</p>}
     {shortcutIds.map(action => <div className="shortcut-row" key={action}>
       <strong>{shortcutActions[action].label}</strong>
+      {action === 'copyField' && <p className="muted">Поле вибирається в схемі сутності. Працює, коли фокус на рядку таблиці й немає виділеного тексту.</p>}
       <div className="shortcut-bindings">
         {current[action].map((key, index) => <span className="shortcut-binding" key={index}>
           <button type="button" className="button outline small"

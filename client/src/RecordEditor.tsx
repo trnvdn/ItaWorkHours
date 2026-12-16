@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Search, Trash2 } from 'lucide-react'
-import { copyText } from './clipboard'
+import { copyFieldFor, copyText } from './clipboard'
 import { ErrorNotice, Modal, ValueInput } from './components'
 import { RelationSelect } from './RelationSelect'
-import { durationText, entryTitle, getValue, request } from './model'
+import { displayValue, durationText, entryTitle, getValue, isBlank, request } from './model'
 import { applyDuration, parseDuration, wallTime } from './timeInput'
 import type { DeleteOption, DeleteReferences, DurationFormat, Entity, Entry, Field, Value, Values, Workspace } from './model'
 
@@ -36,15 +36,20 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
   const durationFormat = workspace.preferences.durationFormat
   const tasks = createTask && workspace.entities.find(entity => entity.id === 'tasks')
   const [copyStatus, setCopyStatus] = useState('')
+  const cardCopyField = copyFieldFor(draft.entity, 'card')
 
   function copyTargetsFor(field: Field) {
     const task = field.type === 'relation' && field.targetEntityId === 'tasks'
       ? workspace.records.find(record => record.id === values[field.id])?.values
       : draft.entity.id === 'tasks' && (field.id === 'code' || field.id === 'description') ? { [field.id]: values[field.id] } : undefined
-    return [
+    const targets = [
       { title: 'Копіювати номер задачі', status: 'Номер задачі скопійовано', value: task?.code },
       { title: 'Копіювати опис задачі', status: 'Опис задачі скопійовано', value: task?.description },
     ].filter(target => target.value != null && String(target.value).trim() !== '')
+    const own = draft.entity.id === 'tasks' && (field.id === 'code' || field.id === 'description')
+    if (field.id === cardCopyField?.id && !(own && targets.length) && !isBlank(values[field.id]))
+      targets.push({ title: 'Копіювати: ' + field.name, status: 'Скопійовано: ' + field.name, value: displayValue(field, values[field.id], workspace) })
+    return targets
   }
 
   function openTask(field: Field, entity: Entity, query: string) {

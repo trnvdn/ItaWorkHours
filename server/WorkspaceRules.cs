@@ -11,7 +11,7 @@ internal sealed class WorkspaceException(string message, int status = 400) : Exc
 internal static class WorkspaceRules
 {
     private static readonly string[] ShortcutActions =
-        ["edit", "create", "duplicate", "delete", "previous", "next", "search", "clearSearch", "journal", "tasks", "view", "save", "settings", "rowPrevious", "rowNext", "previousEntity", "nextEntity"];
+        ["edit", "create", "duplicate", "delete", "previous", "next", "search", "clearSearch", "journal", "tasks", "view", "save", "settings", "rowPrevious", "rowNext", "previousEntity", "nextEntity", "copyField"];
     private static readonly System.Text.RegularExpressions.Regex ShortcutPattern = new(
         @"\A(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|Escape|Tab|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Slash|Backslash|IntlBackslash|Backquote|BracketLeft|BracketRight|Minus|Equal|Semicolon|Quote|Comma|Period|Numpad(?:[0-9]|Enter|Add|Subtract|Multiply|Divide|Decimal|Equal))\z");
 
@@ -94,6 +94,10 @@ internal static class WorkspaceRules
         var fields = definition.Fields.ToDictionary(field => field.Id);
         Require(definition.TitleFieldId is not null && fields.TryGetValue(definition.TitleFieldId, out var title) &&
             title.Type is "text" or "longText", "Полем назви має бути текстове поле.");
+
+        foreach (var copyFieldId in new[] { definition.CopyFieldId, definition.CardCopyFieldId })
+            Require(copyFieldId is null || fields.TryGetValue(copyFieldId, out var copyField) &&
+                copyField.Type is not ("duration" or "taskDuration"), "Поле для копіювання має бути збереженим полем цієї сутності.");
 
         foreach (var field in definition.Fields)
         {
