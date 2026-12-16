@@ -43,6 +43,7 @@ internal static class WorkspaceApi
             ValidateShortcutBindings(preferences.ShortcutBindings);
             Require(preferences.DurationFormat is "decimal" or "words" or "combined", "Виберіть формат тривалості.");
             Require(preferences.SidebarMode is "open" or "collapsed" or "hover", "Виберіть режим бічної панелі.");
+            Require(preferences.DateInputCheck is "block" or "leave" && preferences.DateInputCorrection is "reject" or "clamp", "Виберіть спосіб перевірки дати.");
             await using var transaction = await db.Database.BeginTransactionAsync();
             var row = await db.Preferences.SingleAsync();
             var stored = WorkspaceJson.Read<WorkspacePreferences>(row.Settings);

@@ -58,7 +58,8 @@ public record WorkspacePreferences(bool Search = true, bool Totals = true, bool 
     bool Shortcuts = true, bool CollapseGroups = true, bool Duplicate = true, bool Use12HourClock = false,
     AppearancePreference? Appearance = null, Dictionary<string, string[]>? ShortcutBindings = null,
     bool CompactWidth = false, Dictionary<string, Dictionary<string, int>>? ColumnWidths = null,
-    string DurationFormat = "words", string SidebarMode = "open");
+    string DurationFormat = "words", string SidebarMode = "open", string DateInputCheck = "block",
+    string DateInputCorrection = "reject", bool DateInputAutoAdvance = true);
 public record TableLayoutInput(bool? CompactWidth, string? ViewKey, string? FieldId, int? Width);
 public record AppearancePreference(string Theme, string CustomBase, Dictionary<string, string>? Colors);
 public record ClockPreference(bool Use12HourClock);
