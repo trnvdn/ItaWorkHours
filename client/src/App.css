@@ -235,6 +235,10 @@ td[data-type=longText] { white-space: pre-wrap; }
 .time-format-options label:has(:checked) { background: var(--color-surface); color: var(--color-accent);  }
 .time-format-options label:has(:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .date-control { display: grid; gap: var(--space-xs); min-width: 0; }
+.date-message { color: var(--color-danger); font-size: var(--text-sm); }
+.date-input-settings { display: grid; gap: var(--space-xs); margin: 0; padding: 0 0 var(--space-sm); border: 0; border-bottom: 1px solid var(--color-rule); min-inline-size: 0; }
+.date-input-settings legend { margin-bottom: var(--space-xs); padding: 0; font-size: var(--text-sm); font-weight: 700; color: var(--color-ink-2); }
+.date-input-settings .settings-tooltip { top: calc(100% + 3px); left: -40px; right: auto; bottom: auto; }
 .date-picker-popup { position: fixed; inset: auto; margin: 0; padding: 0; border: 0; overflow: auto;
   width: min(300px, calc(100vw - 16px)); max-height: calc(100vh - 16px);
   overscroll-behavior: contain;

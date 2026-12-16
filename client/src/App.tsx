@@ -15,6 +15,8 @@ import type { Appearance } from './appearance'
 import { durationFormats, sidebarModes, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
 import { describeStat, statText } from './stats'
 import type { Definition, DurationFormat, Entity, Entry, Preferences, SidebarMode, SmartButton, Values, View, Workspace } from './model'
+import { dateInputChecks, dateInputCorrections, defaultRules } from './dateBlocks'
+import type { DateInputRules } from './dateBlocks'
 import './App.css'
 
 const settingsHelp = {
@@ -130,6 +132,24 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
             {Object.entries(sidebarModes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </div>
+        <fieldset className="date-input-settings">
+          <legend>Введення дати й часу <SettingsHelp label="Введення дати й часу"
+            text="Керує полями дати й часу. Блоки (день, місяць, рік, години, хвилини) перевіряються окремо. Наприклад, 31.02 буде відхилено або виправлено на 28.02 чи 29.02 залежно від налаштування." /></legend>
+          <label className="field-label">Коли перевіряти блок
+            <select value={values.dateInputCheck ?? defaultRules.dateInputCheck} onChange={event =>
+              setValues(current => ({ ...current, dateInputCheck: event.target.value as DateInputRules['dateInputCheck'] }))}>
+              {Object.entries(dateInputChecks).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select></label>
+          <label className="field-label">Якщо значення блоку неправильне
+            <select value={values.dateInputCorrection ?? defaultRules.dateInputCorrection} onChange={event =>
+              setValues(current => ({ ...current, dateInputCorrection: event.target.value as DateInputRules['dateInputCorrection'] }))}>
+              {Object.entries(dateInputCorrections).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select></label>
+          <label className="checkbox-label"><input type="checkbox"
+            checked={values.dateInputAutoAdvance ?? defaultRules.dateInputAutoAdvance} onChange={event =>
+              setValues(current => ({ ...current, dateInputAutoAdvance: event.target.checked }))} />
+            <span>Переходити до наступного блоку після заповнення</span></label>
+        </fieldset>
         {Object.entries(preferenceLabels).filter(([key]) => key !== 'shortcuts').map(([key, label]) => {
           const field = key as keyof typeof preferenceLabels
           const id = formId + '-' + field

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { BookOpen, CalendarDays, ClipboardList, Folder, Tag, Users, X } from 'lucide-react'
 import { entryTitle } from './model'
 import { DateInput } from './DateInput'
+import { defaultRules } from './dateBlocks'
 import { RelationSelect } from './RelationSelect'
 import type { Field, Value, Workspace } from './model'
 
@@ -67,7 +68,11 @@ export function ValueInput({ field, value, onChange, workspace, showNow = false,
 
   if (field.type === 'date' || field.type === 'dateTime') return <DateInput label={field.name} value={text}
     withTime={field.type === 'dateTime'} use12HourClock={workspace.preferences.use12HourClock}
-    required={field.required} showNow={showNow} change={onChange} />
+    required={field.required} showNow={showNow} change={onChange} rules={{
+      dateInputCheck: workspace.preferences.dateInputCheck ?? defaultRules.dateInputCheck,
+      dateInputCorrection: workspace.preferences.dateInputCorrection ?? defaultRules.dateInputCorrection,
+      dateInputAutoAdvance: workspace.preferences.dateInputAutoAdvance ?? defaultRules.dateInputAutoAdvance,
+    }} />
 
   return <div className="input-with-button">
     <input aria-label={field.name} type={field.type}

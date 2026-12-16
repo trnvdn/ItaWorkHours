@@ -2,6 +2,7 @@ import { formatDateInput } from './timeInput'
 import { convertViewTime } from './viewTimeZone'
 import type { ViewTimeZone } from './viewTimeZone'
 import type { Appearance } from './appearance'
+import type { DateInputRules } from './dateBlocks'
 import type { ShortcutBindings } from './shortcuts'
 
 export const fieldTypes = {
@@ -56,6 +57,7 @@ export type Preferences = Record<keyof typeof preferenceLabels, boolean> & {
   compactWidth?: boolean; columnWidths?: Record<string, Record<string, number>> | null
   durationFormat?: DurationFormat
   sidebarMode?: SidebarMode
+  dateInputCheck?: DateInputRules['dateInputCheck']; dateInputCorrection?: DateInputRules['dateInputCorrection']; dateInputAutoAdvance?: boolean
 }
 export const durationFormats = { decimal: '1.5', words: '1 година 30 хв', combined: '1 година 30 хв (1.5)' } as const
 export type DurationFormat = keyof typeof durationFormats
