@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
@@ -20,9 +20,9 @@ const defaultColumnWidth = (field: Field) => field.type === 'longText' ? 340
   : field.type === 'relation' || field.type === 'multiRelation' ? 220
   : field.type === 'dateTime' ? 156 : 112
 
-function Cell({ field, entry, entity, workspace, edit, timeZone }: {
+function Cell({ field, entry, entity, workspace, edit, timeZone, copyCode }: {
   field: Field; entry: Entry; entity: Entity; workspace: Workspace; edit: (entry: Entry) => void
-  timeZone?: ViewTimeZone | null
+  timeZone?: ViewTimeZone | null; copyCode: (code: Value) => Promise<boolean>
 }) {
   const value = entryValue(field, entry, workspace)
   if (field.id === entity.definition.titleFieldId) return <button className="record-link" onClick={event => {
@@ -39,11 +39,28 @@ function Cell({ field, entry, entity, workspace, edit, timeZone }: {
     return <div className="relation-list">{ids.map(id => {
       const record = workspace.records.find(item => item.id === id)
       if (!record) return null
-      return <button key={String(id)} className="relation-pill" title={displayValue(field, id, workspace)}
+      const code = record.entityId === 'tasks' ? record.values.code : null
+      return <span key={String(id)} className="relation-item"><button className="relation-pill" title={displayValue(field, id, workspace)}
         onClick={() => edit(record)}>{displayValue(field, id, workspace)}</button>
+        {code != null && code !== '' && <CopyCodeButton code={code} copy={copyCode} />}</span>
     })}</div>
   }
   return <span className={value == null ? 'muted' : undefined} title={text}>{text}</span>
+}
+
+function CopyCodeButton({ code, copy }: { code: Value; copy: (code: Value) => Promise<boolean> }) {
+  const [done, setDone] = useState(false)
+  const timer = useRef<number>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  return <button type="button" className="copy-code" title="Копіювати код задачі" aria-label={`Копіювати код задачі ${code}`}
+    onMouseDown={event => event.preventDefault()}
+    onClick={async event => {
+      event.stopPropagation()
+      if (!await copy(code)) return
+      setDone(true)
+      clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setDone(false), 1500)
+    }}>{done ? <Check size={13} /> : <Copy size={13} />}</button>
 }
 
 export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef }: {
@@ -112,8 +129,11 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
     try {
       await navigator.clipboard.writeText(String(value ?? ''))
       setClipboardStatus(label)
-    } catch { setClipboardStatus('Не вдалося скопіювати') }
+      return true
+    } catch { setClipboardStatus('Не вдалося скопіювати'); return false }
   }
+
+  const copyTaskCode = (code: Value | undefined) => copy(code, 'Номер задачі скопійовано')
 
   function renderInline() {
     if (!inline) return null
@@ -175,7 +195,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
       }}>
       {columns.map(field => <td key={field.id} data-type={field.type} data-label={field.name}
       data-title={field.id === entity.definition.titleFieldId || undefined} {...columnAttrs(view.columnStyles?.[field.id], 'cell', surface)}>
-      <Cell field={field} entry={entry} entity={entity} workspace={workspace} edit={edit} timeZone={view.timeZone} />
+      <Cell field={field} entry={entry} entity={entity} workspace={workspace} edit={edit} timeZone={view.timeZone} copyCode={copyTaskCode} />
     </td>)}
       <td className="row-tools">
         <button className="button icon ghost row-menu-trigger" type="button" aria-label="Редагувати в рядку" title="Редагувати в рядку"
@@ -192,7 +212,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
               ? { bottom: innerHeight - menu.top + 2 } : { top: menu.bottom + 2 }) }}>
             <button onClick={() => { setMenu(null); edit(entry) }}>Редагувати</button>
             {entity.id === 'tasks' && entry.values.code != null && <button onClick={() => {
-              setMenu(null); void copy(entry.values.code, 'Номер задачі скопійовано')
+              setMenu(null); void copyTaskCode(entry.values.code)
             }}><Copy size={14} /> Копіювати номер задачі</button>}
             {entity.id === 'tasks' && entry.values.description && <button onClick={() => {
               setMenu(null); void copy(entry.values.description, 'Опис задачі скопійовано')
