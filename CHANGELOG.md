@@ -1,5 +1,21 @@
 # Зміни ITA WorkHours
 
+## [0.3.3](https://github.com/trnvdn/ItaWorkHours/compare/v0.3.2...v0.3.3) (2026-12-16)
+
+
+### Нові можливості
+
+* **client:** вибір каскадного видалення або заміни у діалозі видалення задачі ([f984b96](https://github.com/trnvdn/ItaWorkHours/commit/f984b968e12887c9a605ea04f831a2ad70c4a696)), closes [#5](https://github.com/trnvdn/ItaWorkHours/issues/5)
+* **header:** показати поточний час перед датою ([5558aa1](https://github.com/trnvdn/ItaWorkHours/commit/5558aa1b69eb13e1a1c0f9cdc3e890fe35af64d7)), closes [#12](https://github.com/trnvdn/ItaWorkHours/issues/12)
+* **server:** каскадне видалення й заміна зв’язків при видаленні запису ([30b7abb](https://github.com/trnvdn/ItaWorkHours/commit/30b7abbf48696140d31da14a687a9f1e26636ebe))
+* **table:** додати кнопку копіювання коду задачі в клітинку задачі ([174d35f](https://github.com/trnvdn/ItaWorkHours/commit/174d35f727f3a8cfae8727d32494c5be1e9dbc68)), closes [#27](https://github.com/trnvdn/ItaWorkHours/issues/27)
+* **ui:** додати переміщення діалогів за заголовок ([f5b05ed](https://github.com/trnvdn/ItaWorkHours/commit/f5b05edbe900c3d72f099389586eaa1163ffa110)), closes [#24](https://github.com/trnvdn/ItaWorkHours/issues/24)
+
+
+### Документація
+
+* описати видалення з пов'язаними записами, годинник, копіювання коду й переміщення діалогів ([b78cf8a](https://github.com/trnvdn/ItaWorkHours/commit/b78cf8ae527dc83240bb426f3e5d76d6560a6f5e))
+
 ## [0.3.2](https://github.com/trnvdn/ItaWorkHours/compare/v0.3.1...v0.3.2) (2026-12-16)
 
 
