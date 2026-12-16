@@ -41,10 +41,46 @@ export const presets = {
 } satisfies Record<string, Preset>
 
 export type PresetId = keyof typeof presets
+
+export const fontFamilies = {
+  manrope: { label: 'Manrope (стандартний)', stack: "'Manrope Variable', 'Segoe UI', sans-serif" },
+  inter: { label: 'Inter', stack: "'Inter Variable', 'Segoe UI', sans-serif" },
+  segoe: { label: 'Segoe UI', stack: "'Segoe UI', system-ui, sans-serif" },
+  arial: { label: 'Arial', stack: "Arial, Helvetica, sans-serif" },
+  verdana: { label: 'Verdana', stack: "Verdana, Geneva, sans-serif" },
+  tahoma: { label: 'Tahoma', stack: "Tahoma, 'Segoe UI', sans-serif" },
+  georgia: { label: 'Georgia (із засічками)', stack: "Georgia, 'Times New Roman', serif" },
+  times: { label: 'Times New Roman (із засічками)', stack: "'Times New Roman', Times, serif" },
+} as const
+export const monoFonts = {
+  default: { label: 'Cascadia Mono (стандартний)', stack: "'Cascadia Mono', Consolas, ui-monospace, monospace" },
+  jetbrains: { label: 'JetBrains Mono', stack: "'JetBrains Mono Variable', Consolas, ui-monospace, monospace" },
+  consolas: { label: 'Consolas', stack: "Consolas, 'Courier New', monospace" },
+  courier: { label: 'Courier New', stack: "'Courier New', Courier, monospace" },
+} as const
+export type FontId = keyof typeof fontFamilies
+export type MonoFontId = keyof typeof monoFonts
+export const defaultFont: FontId = 'manrope'
+export const defaultMonoFont: MonoFontId = 'default'
+
+export const sizeRoles = {
+  ui: 'Інтерфейс (весь текст застосунку)',
+  cell: 'Клітинки таблиці',
+  header: 'Заголовки колонок і груп',
+  heading: 'Великі заголовки',
+  mono: 'Моноширинний текст (дати, числа, код)',
+} as const
+export type SizeRole = keyof typeof sizeRoles
+export const minSize = 70
+export const maxSize = 160
+
 export type Appearance = {
   theme: PresetId | 'custom'
   customBase: PresetId
   colors?: Partial<Palette> | null
+  font?: FontId | null
+  monoFont?: MonoFontId | null
+  sizes?: Partial<Record<SizeRole, number>> | null
 }
 export const defaultAppearance: Appearance = { theme: 'almanac', customBase: 'almanac' }
 export const hexColor = (value: string) => /^#[0-9a-f]{6}$/i.test(value)
@@ -74,7 +110,7 @@ export function colorContrast(left: string, right: string) {
   return (Math.max(a, b) + .05) / (Math.min(a, b) + .05)
 }
 
-function onColor(background: string) {
+export function onColor(background: string) {
   return colorContrast(background, '#101317') >= colorContrast(background, '#fafbfe') ? '#101317' : '#fafbfe'
 }
 
@@ -100,5 +136,20 @@ export function applyAppearance(appearance = defaultAppearance) {
   for (const [key, value] of Object.entries(tokens)) {
     if (appearance.theme === 'almanac') root.style.removeProperty('--color-' + key)
     else root.style.setProperty('--color-' + key, value)
+  }
+  const fontFamily = fontFamilies[appearance.font as FontId]
+  const monoFamily = monoFonts[appearance.monoFont as MonoFontId]
+  const fonts = {
+    '--font-body': appearance.font !== defaultFont ? fontFamily?.stack : undefined,
+    '--font-mono': appearance.monoFont !== defaultMonoFont ? monoFamily?.stack : undefined,
+  }
+  for (const [key, value] of Object.entries(fonts)) {
+    if (value) root.style.setProperty(key, value)
+    else root.style.removeProperty(key)
+  }
+  for (const role of Object.keys(sizeRoles) as SizeRole[]) {
+    const percent = appearance.sizes?.[role]
+    if (percent && percent !== 100 && percent >= minSize && percent <= maxSize) root.style.setProperty('--scale-' + role, String(percent / 100))
+    else root.style.removeProperty('--scale-' + role)
   }
 }

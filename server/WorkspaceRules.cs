@@ -40,10 +40,19 @@ internal static class WorkspaceRules
         if (appearance is null) return;
         Require((appearance.Theme == "custom" || Presets.Contains(appearance.Theme)) && Presets.Contains(appearance.CustomBase),
             "Виберіть доступну тему оформлення.");
-        Require(appearance.Colors is null || appearance.Colors.All(pair => ColorRoles.Contains(pair.Key) &&
-            pair.Value is { Length: 7 } && pair.Value[0] == '#' && pair.Value.Skip(1).All(Uri.IsHexDigit)),
+        Require(appearance.Colors is null || appearance.Colors.All(pair => ColorRoles.Contains(pair.Key) && HexColor(pair.Value)),
             "Вкажіть кольори у форматі #RRGGBB.");
+        Require(appearance.Font is null || FontFamilies.Contains(appearance.Font), "Виберіть доступний шрифт.");
+        Require(appearance.MonoFont is null || MonoFonts.Contains(appearance.MonoFont), "Виберіть доступний моноширинний шрифт.");
+        Require(appearance.Sizes is null || appearance.Sizes.All(pair => SizeRoles.Contains(pair.Key) && pair.Value is >= 70 and <= 160),
+            "Розмір тексту має бути від 70% до 160%.");
     }
+    private static readonly string[] FontFamilies =
+        ["manrope", "inter", "segoe", "arial", "verdana", "tahoma", "georgia", "times"];
+    private static readonly string[] MonoFonts = ["default", "jetbrains", "consolas", "courier"];
+    private static readonly string[] SizeRoles = ["ui", "cell", "header", "heading", "mono"];
+    private static bool HexColor(string? value) =>
+        value is { Length: 7 } && value[0] == '#' && value.Skip(1).All(Uri.IsHexDigit);
     private static readonly string[] Types =
         ["text", "longText", "number", "boolean", "date", "dateTime", "select", "relation", "multiRelation", "url", "duration", "taskDuration"];
     private static readonly string[] Icons = ["journal", "tasks", "folder", "people", "tag", "calendar"];
