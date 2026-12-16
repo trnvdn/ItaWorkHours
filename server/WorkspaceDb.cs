@@ -61,7 +61,8 @@ public record WorkspacePreferences(bool Search = true, bool Totals = true, bool 
     string DurationFormat = "words", string SidebarMode = "open", string DateInputCheck = "block",
     string DateInputCorrection = "reject", bool DateInputAutoAdvance = true);
 public record TableLayoutInput(bool? CompactWidth, string? ViewKey, string? FieldId, int? Width);
-public record AppearancePreference(string Theme, string CustomBase, Dictionary<string, string>? Colors);
+public record AppearancePreference(string Theme, string CustomBase, Dictionary<string, string>? Colors,
+    string? Font = null, string? MonoFont = null, Dictionary<string, int>? Sizes = null);
 public record ClockPreference(bool Use12HourClock);
 public record EntityDto(string Id, int Version, EntityDefinition Definition);
 public record RecordDto(string Id, string EntityId, int Version, DateTime CreatedAt, Dictionary<string, JsonElement> Values);
