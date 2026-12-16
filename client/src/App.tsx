@@ -249,6 +249,7 @@ export default function App() {
   const [search, setSearch] = useState('')
   const searchInput = useRef<HTMLInputElement>(null)
   const recordsTable = useRef<HTMLTableElement>(null)
+  const copyRow = useRef<(entry: Entry) => void>(null)
   const [schema, setSchema] = useState<Entity | null>(null)
   const [viewDraft, setViewDraft] = useState<{ view: View; existing: boolean } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -439,6 +440,12 @@ export default function App() {
         rows[next].focus()
         break
       }
+      case 'copyField':
+        if (selectedEntry && event.target instanceof HTMLTableRowElement && !window.getSelection()?.toString()) {
+          event.preventDefault()
+          copyRow.current?.(selectedEntry)
+        }
+        break
       case 'edit':
         event.preventDefault()
         if (selectedEntry) edit(selectedEntry)
@@ -637,7 +644,7 @@ export default function App() {
             </div>
           </div>
           <WorkspaceTable key={entity.id + '/' + view.id} entity={entity} view={view} workspace={workspace} entries={filtered} allCount={records.length}
-            selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable}
+            selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable} copyRef={copyRow}
             saveWidth={(fieldId, width) => void saveTableLayout({ viewKey: entity.id + '/' + view.id, fieldId, width })}
             create={() => create()} edit={edit} saveInline={async (values, entry) => {
               const saved = await saveEntry(entity, values, entry)

@@ -46,7 +46,8 @@ export const sources = { fixed: 'Стале значення', current: 'Пот�
 export type Source = keyof typeof sources
 export type Assignment = { fieldId: string; source: Source; value?: Value }
 export type SmartButton = { id: string; name: string; action: 'create' | 'update'; targetEntityId?: string | null; assignments: Assignment[] }
-export type Definition = { name: string; singular: string; icon: string; titleFieldId: string; fields: Field[]; views: View[]; buttons: SmartButton[] }
+export type Definition = { name: string; singular: string; icon: string; titleFieldId: string; fields: Field[]; views: View[]; buttons: SmartButton[]
+  copyFieldId?: string | null; cardCopyFieldId?: string | null }
 export type Entity = { id: string; version: number; definition: Definition }
 export type Entry = { id: string; entityId: string; version: number; createdAt: string; values: Values }
 export const preferenceLabels = {

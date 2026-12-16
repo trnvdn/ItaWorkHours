@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
-import { copyText } from './clipboard'
+import { copyFieldFor, copyText } from './clipboard'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
 import { displayValue, durationText, entryValue, getValue, isBlank } from './model'
 import { appearancePalette, defaultAppearance } from './appearance'
@@ -64,13 +64,13 @@ function CopyCodeButton({ code, copy }: { code: Value; copy: (code: Value) => Pr
     }}>{done ? <Check size={13} /> : <Copy size={13} />}</button>
 }
 
-export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef }: {
+export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef, copyRef }: {
   entity: Entity; view: View; workspace: Workspace; entries: Entry[]; allCount: number
   create: () => void; edit: (entry: Entry, confirmDelete?: boolean) => void; runButton: (entry: Entry, button: SmartButton) => void; busy: boolean
   saveInline: (values: Values, entry?: Entry) => Promise<Entry>
   saveWidth: (fieldId: string, width: number) => void
   selectedEntryId: string | null; selectEntry: (id: string | null) => void
-  tableRef: Ref<HTMLTableElement>
+  tableRef: Ref<HTMLTableElement>; copyRef: Ref<(entry: Entry) => void>
 }) {
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [menu, setMenu] = useState<{ id: string; x: number; top: number; bottom: number } | null>(null)
@@ -133,6 +133,15 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
   }
 
   const copyTaskCode = (code: Value | undefined) => copy(code, 'Номер задачі скопійовано')
+  const copyField = copyFieldFor(entity, 'row')
+
+  function copyConfigured(entry: Entry) {
+    if (!copyField) return
+    const value = entryValue(copyField, entry, workspace)
+    if (isBlank(value)) setClipboardStatus('Поле порожнє')
+    else void copy(displayValue(copyField, value, workspace, view.timeZone), 'Скопійовано: ' + copyField.name)
+  }
+  useImperativeHandle(copyRef, () => copyConfigured)
 
   function renderInline() {
     if (!inline) return null
@@ -216,6 +225,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
             {entity.id === 'tasks' && entry.values.description && <button onClick={() => {
               setMenu(null); void copy(entry.values.description, 'Опис задачі скопійовано')
             }}><Copy size={14} /> Копіювати опис задачі</button>}
+            {copyField && <button onClick={() => { setMenu(null); copyConfigured(entry) }}><Copy size={14} /> Копіювати: {copyField.name}</button>}
             {actions.map(button => <button key={button.id} disabled={busy} onClick={() => { setMenu(null); runButton(entry, button) }}>
               <Zap size={14} /> {button.name}</button>)}
             <button className="danger" onClick={() => { setMenu(null); edit(entry, true) }}><Trash2 size={14} /> Видалити</button>

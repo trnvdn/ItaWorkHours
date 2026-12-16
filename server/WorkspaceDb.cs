@@ -41,7 +41,7 @@ public sealed class PreferencesRow
 }
 
 public record EntityDefinition(string Name, string Singular, string Icon, string TitleFieldId,
-    FieldDefinition[] Fields, ViewDefinition[] Views, ButtonDefinition[] Buttons);
+    FieldDefinition[] Fields, ViewDefinition[] Views, ButtonDefinition[] Buttons, string? CopyFieldId = null, string? CardCopyFieldId = null);
 public record FieldDefinition(string Id, string Name, string Type, bool Required = false,
     string[]? Options = null, string? TargetEntityId = null, string? StartFieldId = null, string? EndFieldId = null);
 public record ViewDefinition(string Id, string Name, string[] Columns, string? GroupBy = null,

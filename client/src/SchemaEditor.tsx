@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Braces, ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react'
 import { ActionEditor } from './ActionEditor'
+import { copyFieldFor } from './clipboard'
 import { ErrorNotice, Modal } from './components'
 import { fieldTypes, iconLabels, newId } from './model'
 import type { Definition, Entity, Field, FieldType, SmartButton, Workspace } from './model'
@@ -25,6 +26,8 @@ export function SchemaEditor({ entity, workspace, close, save }: {
     setDefinition(current => ({
       ...current,
       fields: current.fields.filter(field => field.id !== id),
+      copyFieldId: current.copyFieldId === id ? null : current.copyFieldId,
+      cardCopyFieldId: current.cardCopyFieldId === id ? null : current.cardCopyFieldId,
       views: current.views.map(view => {
         const columns = view.columns.filter(column => column !== id)
         return {
@@ -90,6 +93,15 @@ export function SchemaEditor({ entity, workspace, close, save }: {
             {definition.fields.filter(field => field.type === 'text' || field.type === 'longText').map(field =>
               <option key={field.id} value={field.id}>{field.name}</option>)}
           </select></label>
+          <div className="form-row">
+            {([['copyFieldId', 'Поле для копіювання з рядка (Ctrl+C)', 'row'], ['cardCopyFieldId', 'Поле для копіювання з картки', 'card']] as const).map(([key, label, place]) =>
+              <label key={key}>{label}<select value={definition[key] ?? ''}
+                onChange={event => setDefinition({ ...definition, [key]: event.target.value || null })}>
+                <option value="">За замовчуванням ({copyFieldFor({ ...entity, definition: { ...definition, [key]: null } }, place)?.name})</option>
+                {definition.fields.filter(field => field.type !== 'duration' && field.type !== 'taskDuration').map(field =>
+                  <option key={field.id} value={field.id}>{field.name}</option>)}
+              </select></label>)}
+          </div>
           <div className="section-heading"><h3>Поля</h3>
             <button type="button" className="button outline small" onClick={() => {
               const id = newId()
