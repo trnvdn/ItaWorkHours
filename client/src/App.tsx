@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarDays, CircleCheck, Clock3, Database, Menu, Plus, Search, Settings2, SlidersHorizontal, X, Zap, CircleHelp, MoveHorizontal } from 'lucide-react'
 import { EntityIcon, ErrorNotice, Modal } from './components'
+import { formatDateInput } from './timeInput'
 import { RecordEditor } from './RecordEditor'
 import type { Draft } from './RecordEditor'
 import { SchemaEditor } from './SchemaEditor'
@@ -220,6 +221,19 @@ function relatedRecordId(entity: Entity, entry: Entry, targetId: string, workspa
     const id = Array.isArray(value) ? value[0] : value
     if (typeof id === 'string' && workspace.records.some(row => row.id === id && row.entityId === targetId)) return id
   }
+}
+
+function HeaderClock({ use12HourClock }: { use12HourClock: boolean }) {
+  const [instant, setInstant] = useState(() => new Date())
+  useEffect(() => {
+    let timer = 0
+    const schedule = () => { timer = window.setTimeout(tick, 60_000 - Date.now() % 60_000) }
+    const tick = () => { setInstant(new Date()); schedule() }
+    schedule()
+    return () => window.clearTimeout(timer)
+  }, [])
+  const local = localNow(instant)
+  return <time className="top-clock" dateTime={local} aria-label="Поточний час">{formatDateInput(local, use12HourClock).slice(11)}</time>
 }
 
 export default function App() {
@@ -573,7 +587,7 @@ export default function App() {
       <header className="topbar">
         <button className="button icon ghost mobile-toggle" aria-label="Відкрити навігацію" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
         <div className="topbar-title">Робочий простір</div>
-        <div className="top-date"><CalendarDays size={16} /> {instant.toLocaleDateString('uk-UA', {
+        <div className="top-date"><CalendarDays size={16} /> <HeaderClock use12HourClock={workspace.preferences.use12HourClock} />{instant.toLocaleDateString('uk-UA', {
           day: 'numeric', month: 'long', year: 'numeric',
         })}</div>
       </header>
