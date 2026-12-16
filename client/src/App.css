@@ -410,3 +410,7 @@ td[data-align=right] .relation-list { justify-content: flex-end; }
 @media (min-width: 721px) and (prefers-reduced-motion: reduce) {
   .sidebar-collapsed .sidebar, .sidebar-hover .sidebar { transition: none; }
 }
+.field-copy { display: flex; align-items: flex-start; gap: var(--space-2xs); min-width: 0; }
+.field-copy > :first-child { flex: 1 1 auto; min-width: 0; }
+.copy-code.copy-field { opacity: 1; width: 32px; height: 32px; border: 1px solid var(--color-rule-strong); }
+.copy-code.copy-field:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
