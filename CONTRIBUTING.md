@@ -26,13 +26,14 @@
 
 ## Перевірка
 
-CI збирає інтерфейс (`npm run lint`, `npm run build`), потім збирає рішення командою `dotnet build ItaWorkHours.slnx -c Release` і запускає `dotnet test`. Автотестів на .NET поки немає. Локально:
+CI збирає інтерфейс (`npm run lint`, `npm run build`), потім збирає рішення командою `dotnet build ItaWorkHours.slnx -c Release` і запускає `dotnet test`. Тести на .NET лежать у `tests` і працюють із підставною ITA, без мережі. Локально:
 
 ```powershell
 npm --prefix client ci
 npm --prefix client run lint
 npm --prefix client run build
 dotnet build ItaWorkHours.slnx -c Release
+dotnet test ItaWorkHours.slnx -c Release --no-build
 ```
 
 ## Релізи

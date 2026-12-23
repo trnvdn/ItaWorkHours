@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using HtmlAgilityPack;
 
@@ -10,34 +9,26 @@ namespace ItaWorkHours;
 
 internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials> loadCredentials) : IDisposable
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
-    {
-        NumberHandling = JsonNumberHandling.AllowReadingFromString
-    };
-    private readonly SemaphoreSlim loginLock = new(1, 1);
-    private LoginSession? session;
+    private readonly ItaSession session = new(loadCredentials);
 
     public async Task<ItaTask?> Find(int code, CancellationToken cancellationToken)
     {
-        var credentials = loadCredentials();
-        if (!credentials.Configured)
-            throw new WorkspaceException("Вкажіть логін і пароль у Налаштуваннях → Інтеграція ITA та повторіть пошук.", 503);
+        var credentials = session.Credentials();
 
         using var client = factory.CreateClient("ITA");
         try
         {
-            var saved = Volatile.Read(ref session);
-            var cached = saved?.Matches(credentials) == true ? saved : null;
-            var current = cached ?? await GetTicket(client, credentials, null, cancellationToken);
+            var cached = session.Cached(credentials);
+            var current = cached ?? await session.Login(client, credentials, null, cancellationToken);
             var result = await Lookup(client, code, current.Ticket, cancellationToken);
             if (result is null && cached is not null)
             {
-                current = await GetTicket(client, credentials, cached, cancellationToken);
+                current = await session.Login(client, credentials, cached, cancellationToken);
                 result = await Lookup(client, code, current.Ticket, cancellationToken);
             }
             if (result is null) return null;
             if (result.Code != code || string.IsNullOrWhiteSpace(result.Title))
-                throw UnexpectedResponse();
+                throw ItaSession.UnexpectedResponse();
 
             var page = result.Type?.Equals("internal", StringComparison.OrdinalIgnoreCase) == true
                 ? "InnerTaskDetails.aspx" : "TaskDetails.aspx";
@@ -55,34 +46,7 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
         }
         catch (JsonException)
         {
-            throw UnexpectedResponse();
-        }
-    }
-
-    private async Task<LoginSession> GetTicket(HttpClient client, ItaCredentials credentials,
-        LoginSession? expired, CancellationToken cancellationToken)
-    {
-        await loginLock.WaitAsync(cancellationToken);
-        try
-        {
-            if (session is { } saved && saved.Matches(credentials) && saved != expired) return saved;
-            Volatile.Write(ref session, null);
-            using var response = await client.PostAsJsonAsync("login",
-                new { login = credentials.Login, password = credentials.Password }, cancellationToken);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw LoginFailed();
-            if (!response.IsSuccessStatusCode) throw UnexpectedResponse();
-            var login = await response.Content.ReadFromJsonAsync<LoginResponse>(Json, cancellationToken);
-            if (login is null) throw UnexpectedResponse();
-            if (!login.Success) throw LoginFailed();
-            if (string.IsNullOrWhiteSpace(login.Ticket)) throw UnexpectedResponse();
-            var authenticated = new LoginSession(credentials, login.Ticket);
-            Volatile.Write(ref session, authenticated);
-            return authenticated;
-        }
-        finally
-        {
-            loginLock.Release();
+            throw ItaSession.UnexpectedResponse();
         }
     }
 
@@ -96,10 +60,10 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
         using var response = await client.SendAsync(request, cancellationToken);
         if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound or
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return null;
-        if (!response.IsSuccessStatusCode) throw UnexpectedResponse();
+        if (!response.IsSuccessStatusCode) throw ItaSession.UnexpectedResponse();
         var payload = await response.Content.ReadAsStringAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(payload)) return null;
-        var task = JsonSerializer.Deserialize<TaskResponse>(payload, Json);
+        var task = JsonSerializer.Deserialize<TaskResponse>(payload, ItaSession.Json);
         return task is { Code: > 0 } ? task : null;
     }
 
@@ -129,20 +93,8 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
         if (block && text.Length is > 0 and < 100_000 && text[^1] != '\n') text.Append('\n');
     }
 
-    private static WorkspaceException LoginFailed() =>
-        new("ITA відхилила вхід. Перевірте логін і пароль у Налаштуваннях → Інтеграція ITA та повторіть пошук.", 502);
-    private static WorkspaceException UnexpectedResponse() => new("ITA повернула неочікувану відповідь.", 502);
-    public void Dispose() => loginLock.Dispose();
+    public void Dispose() => session.Dispose();
 
-    private sealed class LoginSession(ItaCredentials credentials, string ticket)
-    {
-        public string Ticket { get; } = ticket;
-        public bool Matches(ItaCredentials current) =>
-            string.Equals(current.Login, credentials.Login, StringComparison.Ordinal) &&
-            string.Equals(current.Password, credentials.Password, StringComparison.Ordinal);
-    }
-
-    private sealed record LoginResponse(bool Success, string? Ticket);
     private sealed record TaskResponse(int Code, string? Type, string? Title, string? BodyHtml);
 }
 

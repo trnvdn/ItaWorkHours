@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
-import { displayValue, durationText, entryValue, getValue, isBlank } from './model'
+import { displayValue, durationText, entryValue, getValue, isBlank, unavailableHint } from './model'
 import { appearancePalette, defaultAppearance } from './appearance'
 import { columnAttrs } from './columnStyle'
 import type { Entity, Entry, Field, SmartButton, Value, Values, View, Workspace } from './model'
@@ -172,7 +172,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
           {entity.definition.fields.filter(field => field.type !== 'duration' && field.type !== 'taskDuration').map(field =>
             <div key={field.id} className="field-label" data-type={field.type} data-invalid={fieldErrors[field.id] ? true : undefined}>
               {field.type !== 'boolean' && <span>{field.name}{field.required && ' *'}</span>}
-              <ValueInput field={field} workspace={workspace} value={inline.values[field.id]}
+              <ValueInput field={field} workspace={workspace} value={inline.values[field.id]} unavailable={unavailableHint(entity, field)}
                 onChange={value => {
                   setFieldErrors(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== field.id)))
                   setInline(current => current && ({ ...current, values: { ...current.values, [field.id]: value } }))

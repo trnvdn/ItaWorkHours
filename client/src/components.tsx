@@ -87,13 +87,13 @@ export function Modal({ title, close, children, wide }: { title: string; close: 
   </dialog>
 }
 
-export function ValueInput({ field, value, onChange, workspace, showNow = false, action, createRelated }: {
-  field: Field; value?: Value; onChange: (value: Value) => void; workspace: Workspace; showNow?: boolean
+export function ValueInput({ field, value, onChange, workspace, showNow = false, action, createRelated, unavailable }: {
+  field: Field; value?: Value; onChange: (value: Value) => void; workspace: Workspace; showNow?: boolean; unavailable?: string
   action?: ReactNode
   createRelated?: (query: string) => void
 }) {
-  if (field.type === 'boolean') return <label className="checkbox-label check-value">
-    <input type="checkbox" checked={value === true} onChange={event => onChange(event.target.checked)} />
+  if (field.type === 'boolean') return <label className="checkbox-label check-value" title={unavailable}>
+    <input type="checkbox" checked={value === true} disabled={!!unavailable} aria-description={unavailable} onChange={event => onChange(event.target.checked)} />
     <span>{field.name}</span>
   </label>
   const isRelation = field.type === 'relation' || field.type === 'multiRelation'

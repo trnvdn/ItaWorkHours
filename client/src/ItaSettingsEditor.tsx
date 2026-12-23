@@ -43,7 +43,8 @@ export function ItaSettingsEditor({ help }: { help: ReactNode }) {
   }
 
   return <section className="editor-stack">
-    <div className="preference-row"><strong>Пошук задач у m2.it.ua</strong>{help}</div>
+    <div className="preference-row"><strong>Вхід до ITA</strong>{help}</div>
+    <p className="view-zone-hint">Логін і пароль надсилаються на m2.it.ua (пошук задачі за кодом) і webclient.it-enterprise.com (журнал PLU, СКД і ваші задачі).</p>
     <p role="status">{status ? sourceLabels[status.source] : error ? '' : 'Завантаження налаштувань…'}</p>
     <ErrorNotice error={error} />
     {message && <div role="status">{message}</div>}

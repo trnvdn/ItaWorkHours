@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, FileText, Search, Trash2 } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { ErrorNotice, Modal, ValueInput } from './components'
+import { PluTaskPicker } from './PluTaskPicker'
 import { RelationSelect } from './RelationSelect'
-import { displayValue, durationText, entryTitle, getValue, isBlank, request } from './model'
+import { displayValue, durationText, entryTitle, getValue, isBlank, request, unavailableHint } from './model'
 import { applyDuration, parseDuration, wallTime } from './timeInput'
 import type { DeleteOption, DeleteReferences, DurationFormat, Entity, Entry, Field, Value, Values, Workspace } from './model'
 
@@ -84,8 +85,8 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
       lastBound && wallTime(current[lastBound]) !== null ? lastBound : null))
   }
 
-  async function lookup() {
-    const code = String(values.code ?? '').trim()
+  async function lookup(picked?: string) {
+    const code = picked ?? String(values.code ?? '').trim()
     if (!code || !codeField || activeLookup.current) return
 
     const controller = new AbortController()
@@ -146,6 +147,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
               text={durationDraft?.fieldId === field.id ? durationDraft.text : undefined}
               clearDraft={() => setDurationDraft(null)} change={text => changeDuration(field, text)} /> :
               <ValueInput field={field} value={values[field.id]} workspace={workspace} showNow={workspace.preferences.buttons}
+              unavailable={unavailableHint(draft.entity, field)}
               createRelated={tasks && field.type === 'relation' && field.targetEntityId === tasks.id
                 ? query => openTask(field, tasks, query) : undefined}
               action={field === codeField && <button className="button outline" type="button"
@@ -157,6 +159,10 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
               {field.type !== 'boolean' && <span>{field.name}{field.required && <span className="required"> *</span>}</span>}
               {copyTargets.length ? <div className="field-copy">{input}
                 {copyTargets.map(target => <CopyFieldButton key={target.title} {...target} announce={setCopyStatus} />)}</div> : input}
+              {field === codeField && <PluTaskPicker pick={code => {
+                changeValue(field, field.type === 'number' ? Number(code) : code)
+                void lookup(code)
+              }} />}
             </div>
           })}
         </fieldset>}

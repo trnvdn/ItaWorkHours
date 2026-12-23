@@ -19,15 +19,10 @@ public static class WorkspaceHost
         var credentials = new ItaCredentialStore(envFile, Path.Combine(Path.GetDirectoryName(databaseFile)!, "ita-credentials.bin"));
         builder.Services.AddSingleton(credentials);
         builder.Services.AddSingleton<Func<ItaCredentials>>(_ => credentials.Load);
-        builder.Services.AddHttpClient("ITA", client =>
-        {
-            client.BaseAddress = new Uri("https://m2.it.ua/ws/api/");
-            client.Timeout = TimeSpan.FromSeconds(60);
-            client.MaxResponseContentBufferSize = 32 * 1024 * 1024;
-            client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-            .RemoveAllLoggers();
+        builder.Services.AddItaClient("ITA", "https://m2.it.ua/ws/api/");
+        builder.Services.AddItaClient(PluClient.ClientName, "https://webclient.it-enterprise.com/ws/api/");
         builder.Services.AddSingleton<ItaClient>();
+        builder.Services.AddSingleton<PluClient>();
 
         var app = builder.Build();
         if (assets is null)
@@ -46,11 +41,22 @@ public static class WorkspaceHost
             changes.Stream(http, lifetime));
         app.MapIta();
         app.MapItaSettings();
+        app.MapPlu();
         app.MapFallback("/api/{**path}", () => Results.NotFound());
         if (assets is null) app.MapFallbackToFile("index.html");
         else app.MapFallbackToFile("index.html", new StaticFileOptions { FileProvider = assets });
         return app;
     }
+
+    private static void AddItaClient(this IServiceCollection services, string name, string address) =>
+        services.AddHttpClient(name, client =>
+        {
+            client.BaseAddress = new Uri(address);
+            client.Timeout = TimeSpan.FromSeconds(60);
+            client.MaxResponseContentBufferSize = 32 * 1024 * 1024;
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            .RemoveAllLoggers();
 
     public static async Task Initialize(WebApplication app)
     {

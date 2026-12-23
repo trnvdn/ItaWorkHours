@@ -1,0 +1,125 @@
+import { wallTime } from './timeInput'
+import type { Entity, Entry, Workspace } from './model'
+
+export type PluEntry = {
+  id: number; date: string; from: string; to: string; code: number; text: string
+  objectCode: string; orderCode: string; place: string
+}
+export type PluDay = { date: string; from: string; to?: string | null; total?: string | null }
+export type PluJournal = { userName: string; entries: PluEntry[]; skipped: number; days: PluDay[]; daysError?: string | null }
+export type PluTask = { code: string; title: string; objectCode: string; orderCode: string }
+
+export const maxPluText = 254
+export const pluStatuses = {
+  match: { label: 'Є в PLU', tone: 'green' },
+  differs: { label: 'Відрізняється', tone: 'amber' },
+  overlap: { label: 'Перетин', tone: 'amber' },
+  blocked: { label: 'Потребує уваги', tone: 'amber' },
+  missing: { label: 'Немає в PLU', tone: 'blue' },
+} as const
+export type PluStatus = keyof typeof pluStatuses
+export type PluRow = { entry: Entry; date: string; from: string; to: string; code: string; text: string; status: PluStatus; notes: string[]; plu?: PluEntry }
+export type PluExtra = { plu: PluEntry; note?: string }
+export type PluComparison = { rows: PluRow[]; extras: PluExtra[] }
+
+// Посилання на звернення, з якого в ITA шаблонно починається опис: «https://…/InnerTaskDetails.aspx?TaskCode=123: текст».
+const appealLink = /^\s*(?:Відповідь на Online-звернення\s+)?https?:\/\/support\.it-enterprise\.com\/(?:Inner)?TaskDetails\.aspx\?TaskCode=\d+\s*[:;,–—-]?\s*/i
+export const withoutAppealLink = (text: string) => text.replace(appealLink, '')
+const normalize = (text: string) => text.replace(/\r\n?/g, '\n').split('\n').map(line => line.trimEnd()).join('\n').trim()
+const length = (text: string) => text.replace(/\r\n?/g, '\n').replace(/\n/g, '\r\n').length
+
+/** Поля журналу, без яких порівняти записи неможливо. */
+export function pluJournalReady(journal?: Entity) {
+  const has = (id: string, ...types: string[]) => journal?.definition.fields.some(field => field.id === id && types.includes(field.type))
+  return !!(has('text', 'text', 'longText') && has('start', 'dateTime') && has('end', 'dateTime') &&
+    journal?.definition.fields.some(field => field.id === 'task' && field.type === 'relation' && field.targetEntityId === 'tasks'))
+}
+
+type Local = Omit<PluRow, 'status' | 'notes' | 'plu'> & { start: number | null; end: number | null }
+
+function localRow(entry: Entry, tasks: Map<string, Entry>): Local {
+  const { start, end, task, text } = entry.values
+  const from = typeof start === 'string' ? start : ''
+  const to = typeof end === 'string' ? end : ''
+  return {
+    entry, date: (from || to).slice(0, 10), from: from.slice(11), to: to.slice(11), text: typeof text === 'string' ? text : '',
+    code: String(tasks.get(String(task ?? ''))?.values.code ?? '').trim(), start: wallTime(start), end: wallTime(end),
+  }
+}
+
+function problems(row: Local) {
+  const notes: string[] = []
+  if (row.start === null || row.end === null) notes.push('Вкажіть початок і кінець.')
+  else if (row.end <= row.start) notes.push('Кінець має бути пізніше за початок.')
+  else if (String(row.entry.values.start).slice(0, 10) !== String(row.entry.values.end).slice(0, 10)) notes.push('Запис переходить через північ: розділіть його за днями.')
+  if (!/^[1-9]\d*$/.test(row.code)) notes.push('У задачі немає числового коду ITA.')
+  if (!row.text.trim()) notes.push('Опис порожній.')
+  if (length(row.text) > maxPluText) notes.push('Опис має ' + length(row.text) + ' символів, у PLU вміщується ' + maxPluText + '.')
+  if (row.entry.values.entryFromA === true) notes.push('Запис з «А»: така передача поки не реалізована, внесіть його в ITA вручну.')
+  return notes
+}
+
+/**
+ * Зіставляє записи журналу за період із рядками PLU. Кожен рядок PLU відповідає щонайбільше одному запису.
+ * Тип роботи не порівнюється: ITA його не повертає.
+ */
+export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, to: string): PluComparison {
+  const tasks = new Map(workspace.records.filter(row => row.entityId === 'tasks').map(row => [row.id, row]))
+  const locals = workspace.records.filter(row => row.entityId === 'journal').map(row => localRow(row, tasks))
+    .filter(row => row.date >= from && row.date <= to)
+    .sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from) || a.entry.id.localeCompare(b.entry.id))
+  const free = new Set(plu)
+  const found = new Map<Local, { plu: PluEntry; note?: string }>()
+
+  function pair(note: string | undefined, same: (row: Local, item: PluEntry) => boolean) {
+    for (const row of locals) {
+      if (found.has(row)) continue
+      for (const item of free) {
+        if (item.date !== row.date || !same(row, item)) continue
+        found.set(row, { plu: item, note })
+        free.delete(item)
+        break
+      }
+    }
+  }
+  const time = (row: Local, item: PluEntry) => row.from === item.from && row.to === item.to
+  const code = (row: Local, item: PluEntry) => row.code === String(item.code)
+  const bare = (row: Local, item: PluEntry) => normalize(withoutAppealLink(row.text)) === normalize(withoutAppealLink(item.text))
+  pair(undefined, (row, item) => time(row, item) && code(row, item) && normalize(row.text) === normalize(item.text))
+  pair('Опис відрізняється лише посиланням на звернення на початку.', (row, item) => time(row, item) && code(row, item) && bare(row, item))
+  const matched = new Set(found.keys())
+  pair('Інший опис.', (row, item) => time(row, item) && code(row, item))
+  pair('Інша задача.', time)
+  pair('Інший час.', (row, item) => code(row, item) && !!row.text.trim() && bare(row, item))
+
+  const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3))
+  const crosses = (a: { date: string; from: string; to: string }, b: { date: string; from: string; to: string }) =>
+    a.date === b.date && !!a.from && !!a.to && !!b.from && !!b.to && minutes(a.from) < minutes(b.to) && minutes(b.from) < minutes(a.to)
+
+  const rows = locals.map((row): PluRow => {
+    const base = { entry: row.entry, date: row.date, from: row.from, to: row.to, code: row.code, text: row.text }
+    const pairing = found.get(row)
+    if (pairing) {
+      const notes = pairing.note ? [pairing.note] : []
+      if (row.entry.values.entryFromA === true) notes.push('Тип «А» звірте в ITA: застосунок його не бачить.')
+      return { ...base, plu: pairing.plu, notes, status: matched.has(row) ? 'match' : 'differs' }
+    }
+    const notes = problems(row)
+    const overlaps = [
+      ...plu.filter(item => crosses(row, item)).map(item => 'Перетин із PLU ' + item.from + '–' + item.to + ', задача ' + item.code + '.'),
+      ...locals.filter(other => other !== row && crosses(row, other)).map(other => 'Перетин у журналі ' + other.from + '–' + other.to + '.'),
+    ]
+    return { ...base, notes: [...notes, ...overlaps], status: notes.length ? 'blocked' : overlaps.length ? 'overlap' : 'missing' }
+  })
+
+  const twin = (a: PluEntry, b: PluEntry) => a !== b && a.date === b.date && a.from === b.from && a.to === b.to && a.code === b.code && normalize(a.text) === normalize(b.text)
+  const extras = plu.filter(item => free.has(item)).map((item): PluExtra =>
+    ({ plu: item, note: plu.some(other => twin(item, other)) ? 'Дубль у PLU.' : undefined }))
+  return { rows, extras }
+}
+
+export const spanMinutes = (rows: { from: string; to: string }[]) => rows.reduce((sum, row) => {
+  if (!row.from || !row.to) return sum
+  const minutes = (Number(row.to.slice(0, 2)) - Number(row.from.slice(0, 2))) * 60 + Number(row.to.slice(3)) - Number(row.from.slice(3))
+  return sum + Math.max(0, minutes)
+}, 0)
