@@ -35,8 +35,9 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
             return new ItaTask(
                 code.ToString(CultureInfo.InvariantCulture), result.Title.Trim(), PlainText(result.BodyHtml),
                 $"https://support.it-enterprise.com/{page}?TaskCode={code.ToString(CultureInfo.InvariantCulture)}",
-                // Online, OnlineConsultant, PhoneConsultant, PublishedTask: лише для них ITA бере посилання на саму задачу.
-                // Префікс від батьківського звернення ITA тут не повертає.
+                result.WorkLogName?.Trim() ?? "",
+                // Online, OnlineConsultant, PhoneConsultant, PublishedTask: лише для них ITA сама додає посилання на задачу,
+                // коли в найменуванні для журналу його немає.
                 result.TaskType is 2 or 4 or 5 or 6
                     ? $"Відповідь на Online-звернення https://support.it-enterprise.com/TaskDetails.aspx?TaskCode={code.ToString(CultureInfo.InvariantCulture)} ;"
                     : "");
@@ -100,10 +101,10 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
 
     public void Dispose() => session.Dispose();
 
-    private sealed record TaskResponse(int Code, string? Type, int? TaskType, string? Title, string? BodyHtml);
+    private sealed record TaskResponse(int Code, string? Type, int? TaskType, string? Title, string? BodyHtml, string? WorkLogName);
 }
 
-internal sealed record ItaTask(string Code, string Title, string Description, string Url, string PluPrefix);
+internal sealed record ItaTask(string Code, string Title, string Description, string Url, string WorkLogName, string OwnPluPrefix);
 
 internal static class ItaApi
 {
