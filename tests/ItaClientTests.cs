@@ -11,14 +11,15 @@ public sealed class ItaClientTests
     [InlineData("external", "1", "TaskDetails.aspx", false)]
     [InlineData("internal", "0", "InnerTaskDetails.aspx", false)]
     [InlineData("internal", "null", "InnerTaskDetails.aspx", false)]
-    public async Task Prefix_depends_on_task_type_and_not_on_page(string type, string taskType, string page, bool prefixed)
+    public async Task Own_prefix_depends_on_task_type_and_not_on_page(string type, string taskType, string page, bool prefixed)
     {
-        using var client = new ItaClient(new FakeIta($$"""{"code":123,"type":"{{type}}","taskType":{{taskType}},"title":"Назва","bodyHtml":""}"""),
+        using var client = new ItaClient(new FakeIta($$"""{"code":123,"type":"{{type}}","taskType":{{taskType}},"title":"Назва","bodyHtml":"","workLogName":" Назва для журналу "}"""),
             () => new ItaCredentials("user", "password"));
         var task = await client.Find(123, default);
 
         Assert.Equal($"https://support.it-enterprise.com/{page}?TaskCode=123", task!.Url);
-        Assert.Equal(prefixed ? "Відповідь на Online-звернення https://support.it-enterprise.com/TaskDetails.aspx?TaskCode=123 ;" : "", task.PluPrefix);
+        Assert.Equal(prefixed ? "Відповідь на Online-звернення https://support.it-enterprise.com/TaskDetails.aspx?TaskCode=123 ;" : "", task.OwnPluPrefix);
+        Assert.Equal("Назва для журналу", task.WorkLogName);
     }
 
     private sealed class FakeIta(string task) : HttpMessageHandler, IHttpClientFactory

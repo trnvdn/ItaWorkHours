@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, FileText, Search, Trash2 } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { ErrorNotice, Modal, ValueInput } from './components'
-import { pluText } from './plu'
+import { pluPrefix, pluText } from './plu'
 import { PluTaskPicker } from './PluTaskPicker'
 import { RelationSelect } from './RelationSelect'
 import { displayValue, durationText, entryTitle, getValue, isBlank, request, unavailableHint } from './model'
@@ -10,7 +10,7 @@ import { applyDuration, parseDuration, wallTime } from './timeInput'
 import type { DeleteOption, DeleteReferences, DurationFormat, Entity, Entry, Field, Value, Values, Workspace } from './model'
 
 export type Draft = { entity: Entity; entry?: Entry; values: Values; confirmDelete?: boolean }
-type ItaTask = { code: string; title: string; description: string; url: string; pluPrefix: string }
+type ItaTask = { code: string; title: string; description: string; url: string; workLogName: string; ownPluPrefix: string }
 
 export function RecordEditor({ draft, workspace, close, save, remove, duplicate, createTask, title }: {
   draft: Draft; workspace: Workspace; close: () => void; save: (values: Values) => Promise<void>
@@ -101,6 +101,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
     try {
       const task = await request<ItaTask>('/ita/tasks/lookup', 'POST', { code }, controller.signal)
       if (controller.signal.aborted) return
+      const prefix = pluPrefix(task.workLogName) || task.ownPluPrefix
       setValues(current => {
         const updated: Values = { ...current, code: codeField.type === 'number' ? Number(task.code) : task.code }
         function fill(id: string, value: string, accepts: string[]) {
@@ -112,11 +113,14 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
         fill(titleFieldId, task.title, ['text', 'longText'])
         if (titleFieldId !== 'description') fill('description', task.description, ['text', 'longText'])
         fill('url', task.url, ['url', 'text'])
-        fill('pluPrefix', task.pluPrefix, ['text', 'longText'])
+        fill('pluPrefix', prefix, ['text', 'longText'])
         return updated
       })
-      setLookupNotice('Задачу знайдено в ITA.' + (task.pluPrefix || !fields.some(field => field.id === 'pluPrefix') ? ''
-        : ' Чи потрібен префікс для PLU, ITA не повідомляє: вставте «Найменування для журналу» в поле «Префікс для PLU», посилання виділиться саме.'))
+      const kept = isBlank(values.pluPrefix) ? prefix : pluPrefix(values.pluPrefix)
+      setLookupNotice('Задачу знайдено в ITA.' + (!fields.some(field => field.id === 'pluPrefix') ? ''
+        : kept !== prefix ? ' Префікс для PLU не змінено, хоча в ITA ' + (prefix ? 'він інший: ' + prefix : 'його немає.')
+          : prefix ? ' Префікс для PLU заповнено.'
+            : task.workLogName ? ' Префікс для PLU не потрібен.' : ' «Найменування для журналу» в ITA порожнє, тому префікс для PLU не визначено.'))
     } catch (issue) {
       if (!controller.signal.aborted) setError((issue as Error).message)
     } finally {
