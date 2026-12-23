@@ -1,5 +1,5 @@
 import { wallTime } from './timeInput'
-import type { Entity, Entry, Workspace } from './model'
+import type { Entity, Entry, Value, Workspace } from './model'
 
 export type PluEntry = {
   id: number; date: string; from: string; to: string; code: number; text: string
@@ -22,9 +22,20 @@ export type PluRow = { entry: Entry; date: string; from: string; to: string; cod
 export type PluExtra = { plu: PluEntry; note?: string }
 export type PluComparison = { rows: PluRow[]; extras: PluExtra[] }
 
-// Посилання на звернення, з якого в ITA шаблонно починається опис: «https://…/InnerTaskDetails.aspx?TaskCode=123: текст».
-const appealLink = /^\s*(?:Відповідь на Online-звернення\s+)?https?:\/\/support\.it-enterprise\.com\/(?:Inner)?TaskDetails\.aspx\?TaskCode=\d+\s*[:;,–—-]?\s*/i
-export const withoutAppealLink = (text: string) => text.replace(appealLink, '')
+// Посилання на задачу на початку опису: за шаблоном ITA (разом із зоною заявника «З:Прізвище:») або вписане вручну.
+const appealLink = /^\s*(?:(?:Відповідь на Online-звернення|Ответ на Online-обращение|Answer to Online-appeal)\s+)?https?:\/\/support\.it-enterprise\.com\/(?:Inner)?TaskDetails\.aspx\?TaskCode=\d+\s*[:;,–—-]?\s*(?:З:[^:\n]*:\s*)?/i
+// Зовнішнє звернення має сторінку TaskDetails.aspx, внутрішня задача — InnerTaskDetails.aspx.
+const appealPage = /^https?:\/\/support\.it-enterprise\.com\/TaskDetails\.aspx\?TaskCode=(\d+)/i
+
+/** Опис роботи для PLU: для зовнішнього звернення починається з посилання за шаблоном ITA. */
+export function pluText(value: Value | undefined, task?: Entry) {
+  const text = typeof value === 'string' ? value : ''
+  const code = appealPage.exec(String(task?.values.url ?? '').trim())?.[1]
+  if (!code || !text.trim() || appealLink.test(text)) return text
+  return 'Відповідь на Online-звернення https://support.it-enterprise.com/TaskDetails.aspx?TaskCode=' + code + ' ;' + text.trimStart()
+}
+
+const withoutAppealLink = (text: string) => text.replace(appealLink, '')
 const normalize = (text: string) => text.replace(/\r\n?/g, '\n').split('\n').map(line => line.trimEnd()).join('\n').trim()
 const length = (text: string) => text.replace(/\r\n?/g, '\n').replace(/\n/g, '\r\n').length
 
@@ -38,12 +49,13 @@ export function pluJournalReady(journal?: Entity) {
 type Local = Omit<PluRow, 'status' | 'notes' | 'plu'> & { start: number | null; end: number | null }
 
 function localRow(entry: Entry, tasks: Map<string, Entry>): Local {
-  const { start, end, task, text } = entry.values
+  const { start, end, text } = entry.values
+  const task = tasks.get(String(entry.values.task ?? ''))
   const from = typeof start === 'string' ? start : ''
   const to = typeof end === 'string' ? end : ''
   return {
-    entry, date: (from || to).slice(0, 10), from: from.slice(11), to: to.slice(11), text: typeof text === 'string' ? text : '',
-    code: String(tasks.get(String(task ?? ''))?.values.code ?? '').trim(), start: wallTime(start), end: wallTime(end),
+    entry, date: (from || to).slice(0, 10), from: from.slice(11), to: to.slice(11), text: pluText(text, task),
+    code: String(task?.values.code ?? '').trim(), start: wallTime(start), end: wallTime(end),
   }
 }
 
@@ -54,7 +66,7 @@ function problems(row: Local) {
   else if (String(row.entry.values.start).slice(0, 10) !== String(row.entry.values.end).slice(0, 10)) notes.push('Запис переходить через північ: розділіть його за днями.')
   if (!/^[1-9]\d*$/.test(row.code)) notes.push('У задачі немає числового коду ITA.')
   if (!row.text.trim()) notes.push('Опис порожній.')
-  if (length(row.text) > maxPluText) notes.push('Опис має ' + length(row.text) + ' символів, у PLU вміщується ' + maxPluText + '.')
+  if (length(row.text) > maxPluText) notes.push('Опис ' + (row.text === row.entry.values.text ? '' : 'разом із посиланням на звернення ') + 'має ' + length(row.text) + ' символів, у PLU вміщується ' + maxPluText + '.')
   if (row.entry.values.entryFromA === true) notes.push('Запис з «А»: така передача поки не реалізована, внесіть його в ITA вручну.')
   return notes
 }

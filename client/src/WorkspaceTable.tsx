@@ -3,6 +3,7 @@ import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
+import { pluText } from './plu'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
 import { displayValue, durationText, entryValue, getValue, isBlank, unavailableHint } from './model'
 import { appearancePalette, defaultAppearance } from './appearance'
@@ -139,7 +140,9 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
     if (!copyField) return
     const value = entryValue(copyField, entry, workspace)
     if (isBlank(value)) setClipboardStatus('Поле порожнє')
-    else void copy(displayValue(copyField, value, workspace, view.timeZone), 'Скопійовано: ' + copyField.name)
+    else void copy(entity.id === 'journal' && copyField.id === 'text'
+      ? pluText(value, workspace.records.find(record => record.id === entry.values.task))
+      : displayValue(copyField, value, workspace, view.timeZone), 'Скопійовано: ' + copyField.name)
   }
   useImperativeHandle(copyRef, () => copyConfigured)
 

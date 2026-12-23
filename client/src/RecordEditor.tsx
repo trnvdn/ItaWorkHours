@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, FileText, Search, Trash2 } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { ErrorNotice, Modal, ValueInput } from './components'
+import { pluText } from './plu'
 import { PluTaskPicker } from './PluTaskPicker'
 import { RelationSelect } from './RelationSelect'
 import { displayValue, durationText, entryTitle, getValue, isBlank, request, unavailableHint } from './model'
@@ -49,7 +50,10 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
     ].filter(target => target.value != null && String(target.value).trim() !== '')
     const own = draft.entity.id === 'tasks' && (field.id === 'code' || field.id === 'description')
     if (field.id === cardCopyField?.id && !(own && targets.length) && !isBlank(values[field.id]))
-      targets.push({ title: 'Копіювати: ' + field.name, status: 'Скопійовано: ' + field.name, value: displayValue(field, values[field.id], workspace) })
+      targets.push({ title: 'Копіювати: ' + field.name, status: 'Скопійовано: ' + field.name,
+        value: draft.entity.id === 'journal' && field.id === 'text'
+          ? pluText(values.text, workspace.records.find(record => record.id === values.task))
+          : displayValue(field, values[field.id], workspace) })
     return targets
   }
 
