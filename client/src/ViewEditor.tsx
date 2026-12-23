@@ -19,8 +19,8 @@ function ColorChoice({ label, value, fallback, change }: {
   </div>
 }
 
-export function ViewEditor({ view, change, fields, workspace }: {
-  view: View; change: (view: View) => void; fields: Field[]; workspace: Workspace
+export function ViewEditor({ view, entityId, change, fields, workspace }: {
+  view: View; entityId: string; change: (view: View) => void; fields: Field[]; workspace: Workspace
 }) {
   const filters = view.filters ?? []
   const timeZone = view.timeZone
@@ -138,6 +138,6 @@ export function ViewEditor({ view, change, fields, workspace }: {
       </select></label>}
       <FilterRows filters={filters} fields={fields} workspace={workspace} change={next => change({ ...view, filters: next })} />
     </section>
-    <StatsEditor view={view} fields={fields} workspace={workspace} change={change} />
+    <StatsEditor view={view} entityId={entityId} fields={fields} workspace={workspace} change={change} />
   </div>
 }

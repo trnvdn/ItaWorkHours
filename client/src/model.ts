@@ -38,9 +38,9 @@ export type StatWindow = keyof typeof statWindows
 export const statBuckets = { day: 'за день', week: 'за тиждень', month: 'за місяць' } as const
 export type StatBucket = keyof typeof statBuckets
 export type Stat = {
-  id: string; title: string; enabled: boolean; aggregation: Aggregation; fieldId?: string | null
+  id: string; title: string; enabled: boolean; aggregation?: Aggregation | null; fieldId?: string | null
   scope: 'view' | 'entity'; filters?: Filter[] | null; matchAny?: boolean; dateFieldId?: string | null
-  window: StatWindow; per?: StatBucket | null; format?: 'number' | 'duration' | null
+  window: StatWindow; per?: StatBucket | null; format?: 'number' | 'duration' | 'hours' | null; expression?: string | null
 }
 export const sources = { fixed: 'Стале значення', current: 'Поточний запис', now: 'Поточні дата й час', today: 'Сьогоднішня дата' } as const
 export type Source = keyof typeof sources
@@ -58,6 +58,7 @@ export type Preferences = Record<keyof typeof preferenceLabels, boolean> & {
   use12HourClock: boolean; appearance?: Appearance | null; shortcutBindings?: ShortcutBindings | null
   compactWidth?: boolean; columnWidths?: Record<string, Record<string, number>> | null
   durationFormat?: DurationFormat
+  nonWorkingDays?: string[] | null
   sidebarMode?: SidebarMode
   dateInputCheck?: DateInputRules['dateInputCheck']; dateInputCorrection?: DateInputRules['dateInputCorrection']; dateInputAutoAdvance?: boolean
 }

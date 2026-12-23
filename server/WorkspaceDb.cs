@@ -47,9 +47,9 @@ public record FieldDefinition(string Id, string Name, string Type, bool Required
 public record ViewDefinition(string Id, string Name, string[] Columns, string? GroupBy = null,
     string? SortBy = null, bool Descending = false, FilterDefinition[]? Filters = null, bool MatchAny = false,
     ViewTimeZone? TimeZone = null, StatDefinition[]? Stats = null, Dictionary<string, ColumnStyle>? ColumnStyles = null);
-public record StatDefinition(string Id, string Title, bool Enabled, string Aggregation, string? FieldId = null,
+public record StatDefinition(string Id, string Title, bool Enabled, string? Aggregation, string? FieldId = null,
     string Scope = "view", FilterDefinition[]? Filters = null, bool MatchAny = false, string? DateFieldId = null,
-    string Window = "all", string? Per = null, string? Format = null);
+    string Window = "all", string? Per = null, string? Format = null, string? Expression = null);
 public record ColumnStyle(bool Bold = false, bool Italic = false, string? Color = null, string? Background = null,
     string? Align = null);
 public record ViewTimeZone(string Source, string Target);
@@ -61,7 +61,7 @@ public record WorkspacePreferences(bool Search = true, bool Totals = true, bool 
     AppearancePreference? Appearance = null, Dictionary<string, string[]>? ShortcutBindings = null,
     bool CompactWidth = false, Dictionary<string, Dictionary<string, int>>? ColumnWidths = null,
     string DurationFormat = "words", string SidebarMode = "open", string DateInputCheck = "block",
-    string DateInputCorrection = "reject", bool DateInputAutoAdvance = true);
+    string DateInputCorrection = "reject", bool DateInputAutoAdvance = true, string[]? NonWorkingDays = null);
 public record TableLayoutInput(bool? CompactWidth, string? ViewKey, string? FieldId, int? Width);
 public record AppearancePreference(string Theme, string CustomBase, Dictionary<string, string>? Colors,
     string? Font = null, string? MonoFont = null, Dictionary<string, int>? Sizes = null);

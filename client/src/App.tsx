@@ -14,7 +14,8 @@ import { bindingLabel, canInvokeWhileTyping, findShortcut, resolveBindings } fro
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
 import { durationFormats, sidebarModes, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
-import { describeStat, statText } from './stats'
+import { describeStat, statEvaluator } from './stats'
+import { maxNonWorkingDays, nonWorkingText, parseNonWorkingDays } from './expression'
 import type { Definition, DeleteResult, DurationFormat, Entity, Entry, Preferences, SidebarMode, SmartButton, Values, View, Workspace } from './model'
 import { dateInputChecks, dateInputCorrections, defaultRules } from './dateBlocks'
 import type { DateInputRules } from './dateBlocks'
@@ -25,12 +26,13 @@ const settingsHelp = {
   sidebar: 'Керує лівою панеллю з сутностями. Наприклад, «Згорнута, розкривається при наведенні» лишає вузьку смугу з іконками, а повну панель показує над таблицею, коли на неї наводиш курсор або переходиш клавіатурою.',
   clock: 'Змінює вигляд часу у формах і таблицях одразу після вибору. Наприклад, 16:30 стане 04:30 PM. У базі час зберігається у 24-годинному форматі.',
   search: 'Показує поле пошуку над таблицею. Наприклад, введи код ITA або слово з опису, щоб знайти запис.',
-  totals: 'Показує кількість записів і сумарну тривалість. Наприклад, два записи по 45 хв дадуть підсумок 1 год 30 хв. Набір показників змінюється в налаштуваннях подання.',
+  totals: 'Показує кількість записів і сумарну тривалість. Наприклад, два записи по 45 хв дадуть підсумок 1 год 30 хв. Набір показників змінюється в налаштуваннях подання, там само можна задати вираз, наприклад «робочі дні, що минули, × 8 − відпрацьовано».',
+  nonWorking: 'Дні, які не рахуються робочими у виразах workdays(…) у статистиці. Наприклад, державне свято у вівторок: 25.12.2026. Суботи й неділі неробочі завжди, тому додавати їх не потрібно.',
   buttons: 'Показує швидкі дії у формах і меню записів. Наприклад, «Додати час» у задачі відкриє журнал із підставленою задачею, а «Зараз» заповнить час у формі.',
   shortcuts: 'Комбінації працюють незалежно від розкладки. Наприклад, стандартна клавіша N відкриває новий запис і в українській розкладці, де вона друкує «т».',
   collapseGroups: 'Додає стрілки для згортання груп у поданнях із групуванням. Наприклад, можна сховати записи по завершеній задачі й залишити її заголовок.',
   duplicate: 'Додає кнопку копіювання у формі редагування. Наприклад, можна створити новий запис із тим самим описом і задачею та змінити його час.',
-} satisfies Record<keyof typeof preferenceLabels | 'clock' | 'appearance' | 'sidebar', string>
+} satisfies Record<keyof typeof preferenceLabels | 'clock' | 'appearance' | 'sidebar' | 'nonWorking', string>
 
 function SettingsHelp({ label, text }: { label: string; text: string }) {
   const id = useId()
@@ -51,6 +53,7 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [clockBusy, setClockBusy] = useState(false)
+  const [daysText, setDaysText] = useState(() => nonWorkingText(preferences.nonWorkingDays))
   const tabs = [['general', 'Загальні'], ['shortcuts', 'Скорочення'], ['ita', 'Інтеграція ITA']] as const
   const [tab, setTab] = useState<(typeof tabs)[number][0]>('general')
   const formId = useId()
@@ -88,8 +91,10 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
         <form id={formId} className="editor-stack" onSubmit={async event => {
           event.preventDefault()
           if (clockBusy || busy) return
+          const days = parseNonWorkingDays(daysText)
+          if ('error' in days) { setError(days.error); return }
           setBusy(true)
-          try { await save(values) }
+          try { await save({ ...values, nonWorkingDays: days.dates.length ? days.dates : null }) }
           catch (issue) { setError((issue as Error).message); setBusy(false) }
         }}>
         {tab === 'general' ? <>
@@ -132,6 +137,15 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
           }}>
             {Object.entries(sidebarModes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
+        </div>
+        <div className="field-label">
+          <div className="preference-row">
+            <label htmlFor={formId + '-days'}>Неробочі дні</label>
+            <SettingsHelp label="Неробочі дні" text={settingsHelp.nonWorking} />
+          </div>
+          <textarea id={formId + '-days'} rows={3} spellCheck={false} value={daysText} onChange={event => setDaysText(event.target.value)}
+            placeholder={'25.12.2026\n2026-12-31'} aria-describedby={formId + '-days-hint'} />
+          <span className="muted" id={formId + '-days-hint'}>Неробочі дні, по одній даті в рядку від ДД.ММ.РРРР або РРРР-ММ-ДД (до {maxNonWorkingDays}).</span>
         </div>
         <fieldset className="date-input-settings">
           <legend>Введення дати й часу <SettingsHelp label="Введення дати й часу"
@@ -187,11 +201,15 @@ function ViewSummary({ entity, records, filtered, view, durationFormat, workspac
 }) {
   if (view.stats) {
     const items = view.stats.filter(stat => stat.enabled)
+    const display = statEvaluator(view.stats, entity.definition.fields, records, filtered, workspace, localDate)
     return items.length ? <div className="summary-grid custom">
-      {items.map((stat, index) => <div key={stat.id} className={'summary-item' + (index === items.length - 1 ? ' summary-total' : '')}
-        title={describeStat(stat, entity.definition.fields, workspace)}>
-        <p>{stat.title}</p><strong>{statText(stat, entity.definition.fields, records, filtered, workspace, localDate)}</strong>
-      </div>)}
+      {items.map((stat, index) => {
+        const { text, error } = display(stat)
+        return <div key={stat.id} className={'summary-item' + (index === items.length - 1 ? ' summary-total' : '')}
+          title={error ? stat.title + ': ' + error : describeStat(stat, entity.definition.fields, workspace)}>
+          <p>{stat.title}</p><strong>{text}</strong>
+        </div>
+      })}
     </div> : null
   }
   const duration = entity.definition.fields.find(field => field.type === 'duration')

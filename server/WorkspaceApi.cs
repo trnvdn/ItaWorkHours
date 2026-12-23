@@ -42,6 +42,7 @@ internal static class WorkspaceApi
         {
             ValidateAppearance(preferences.Appearance);
             ValidateShortcutBindings(preferences.ShortcutBindings);
+            ValidateNonWorkingDays(preferences.NonWorkingDays);
             Require(preferences.DurationFormat is "decimal" or "words" or "combined", "Виберіть формат тривалості.");
             Require(preferences.SidebarMode is "open" or "collapsed" or "hover", "Виберіть режим бічної панелі.");
             Require(preferences.DateInputCheck is "block" or "leave" && preferences.DateInputCorrection is "reject" or "clamp", "Виберіть спосіб перевірки дати.");
