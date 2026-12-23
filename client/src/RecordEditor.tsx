@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, Search, Trash2 } from 'lucide-react'
+import { Check, Copy, FileText, Search, Trash2 } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { ErrorNotice, Modal, ValueInput } from './components'
 import { RelationSelect } from './RelationSelect'
@@ -42,9 +42,9 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
     const task = field.type === 'relation' && field.targetEntityId === 'tasks'
       ? workspace.records.find(record => record.id === values[field.id])?.values
       : draft.entity.id === 'tasks' && (field.id === 'code' || field.id === 'description') ? { [field.id]: values[field.id] } : undefined
-    const targets = [
+    const targets: { title: string; status: string; value: Value | undefined; icon?: typeof Copy }[] = [
       { title: 'Копіювати номер задачі', status: 'Номер задачі скопійовано', value: task?.code },
-      { title: 'Копіювати опис задачі', status: 'Опис задачі скопійовано', value: task?.description },
+      { title: 'Копіювати опис задачі', status: 'Опис задачі скопійовано', value: task?.description, icon: FileText },
     ].filter(target => target.value != null && String(target.value).trim() !== '')
     const own = draft.entity.id === 'tasks' && (field.id === 'code' || field.id === 'description')
     if (field.id === cardCopyField?.id && !(own && targets.length) && !isBlank(values[field.id]))
@@ -249,7 +249,9 @@ function DurationInput({ field, values, text, change, clearDraft, format }: {
     onChange={event => change(event.target.value)} />
 }
 
-function CopyFieldButton({ title, status, value, announce }: { title: string; status: string; value: Value | undefined; announce: (text: string) => void }) {
+function CopyFieldButton({ title, status, value, announce, icon: Icon = Copy }: {
+  title: string; status: string; value: Value | undefined; announce: (text: string) => void; icon?: typeof Copy
+}) {
   const [done, setDone] = useState(false)
   const timer = useRef<number>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -261,5 +263,5 @@ function CopyFieldButton({ title, status, value, announce }: { title: string; st
       setDone(true)
       clearTimeout(timer.current)
       timer.current = window.setTimeout(() => setDone(false), 1500)
-    }}>{done ? <Check size={14} /> : <Copy size={14} />}</button>
+    }}>{done ? <Check size={14} /> : <Icon size={14} />}</button>
 }
