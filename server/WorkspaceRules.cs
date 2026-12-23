@@ -205,6 +205,8 @@ internal static class WorkspaceRules
     }
 
     public const int MaxStats = 12;
+    private const int MaxExpression = 500;
+    public const int MaxNonWorkingDays = 400;
     private static readonly string[] StatAggregations = ["count", "sum", "avg", "min", "max", "distinct"];
     private static readonly string[] StatWindows = ["all", "today", "week", "month", "year"];
     private static readonly string[] StatBuckets = ["day", "week", "month"];
@@ -221,7 +223,18 @@ internal static class WorkspaceRules
         {
             var name = stat.Title;
             Require(Named(name), $"Вкажіть назву показника статистики в поданні «{view.Name}».");
-            Require(StatAggregations.Contains(stat.Aggregation), $"Виберіть дійсну функцію для показника «{name}».");
+            if (stat.Expression is not null)
+            {
+                // Граматика виразів розбирається лише на клієнті; сервер перевіряє форму запису, а не зміст.
+                Require(!string.IsNullOrWhiteSpace(stat.Expression) && stat.Expression.Length <= MaxExpression,
+                    $"Вираз показника «{name}» має бути непорожнім і не довшим за {MaxExpression} символів.");
+                Require(stat.Format is null or "number" or "duration" or "hours", $"Виберіть дійсний формат для показника «{name}».");
+                Require(stat.Aggregation is null && stat.FieldId is null && stat.DateFieldId is null && stat.Per is null &&
+                    stat.Filters is null or { Length: 0 } && stat.Scope == "view" && stat.Window == "all",
+                    $"Показник-вираз «{name}» не може мати функції, поля, умов чи періоду.");
+                continue;
+            }
+            Require(stat.Aggregation is not null && StatAggregations.Contains(stat.Aggregation), $"Виберіть дійсну функцію для показника «{name}».");
             Require(stat.Scope is "view" or "entity", $"Виберіть дійсні записи для показника «{name}».");
             Require(StatWindows.Contains(stat.Window), $"Виберіть дійсний період для показника «{name}».");
             Require(stat.Per is null || StatBuckets.Contains(stat.Per), $"Виберіть дійсну одиницю усереднення для показника «{name}».");
@@ -255,6 +268,16 @@ internal static class WorkspaceRules
             Require(!needsDate || stat.DateFieldId is not null, $"Для періоду в показнику «{name}» виберіть поле дати.");
             ValidateFilters(stat.Filters, fields, records);
         }
+    }
+
+    public static void ValidateNonWorkingDays(string[]? days)
+    {
+        if (days is null) return;
+        Require(days.Length <= MaxNonWorkingDays, $"Неробочих днів може бути не більше {MaxNonWorkingDays}.");
+        Require(days.All(day => day is { Length: 10 } && DateOnly.TryParseExact(day, "yyyy-MM-dd",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _)),
+            "Неробочі дні мають бути датами у форматі РРРР-ММ-ДД.");
+        Require(days.Distinct().Count() == days.Length, "Неробочі дні не повинні повторюватися.");
     }
 
     private static bool IsTimeZone(string? id) =>

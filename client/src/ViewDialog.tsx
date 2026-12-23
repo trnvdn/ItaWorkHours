@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { ErrorNotice, Modal } from './components'
 import { ViewEditor } from './ViewEditor'
+import { expressionIssue } from './stats'
 import type { Entity, View, Workspace } from './model'
 
 export function ViewDialog({ entity, initial, workspace, existing, close, save }: {
@@ -14,6 +15,8 @@ export function ViewDialog({ entity, initial, workspace, existing, close, save }
   const [confirm, setConfirm] = useState(false)
 
   async function submit(remove = false) {
+    const issue = remove ? null : expressionIssue(view.stats ?? [])
+    if (issue) { setError(issue); return }
     setError('')
     setBusy(true)
     try { await save(view, remove) }
@@ -24,7 +27,7 @@ export function ViewDialog({ entity, initial, workspace, existing, close, save }
     <form onSubmit={event => { event.preventDefault(); void submit() }}>
       <div className="modal-body editor-stack">
         <ErrorNotice error={error} />
-        <ViewEditor view={view} change={setView} fields={entity.definition.fields} workspace={workspace} />
+        <ViewEditor view={view} entityId={entity.id} change={setView} fields={entity.definition.fields} workspace={workspace} />
         {confirm && <section className="delete-confirm">
           <p>Видалити подання «{view.name}»?</p>
           <div><button type="button" className="button outline small" disabled={busy} onClick={() => setConfirm(false)}>Залишити подання</button>
