@@ -18,7 +18,8 @@ internal static class WorkspaceSeed
             new("due", "Термін", "date"),
             new("description", "Опис", "longText"),
             new("url", "Посилання", "url"),
-            new("loggedDuration", "Витрачений час", "taskDuration")
+            new("loggedDuration", "Витрачений час", "taskDuration"),
+            new("pluPrefix", "Префікс для PLU", "text")
         ],
         [
             new("all", "Усі задачі", ["title", "code", "status", "priority", "due", "loggedDuration"]),

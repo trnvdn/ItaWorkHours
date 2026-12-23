@@ -22,17 +22,20 @@ export type PluRow = { entry: Entry; date: string; from: string; to: string; cod
 export type PluExtra = { plu: PluEntry; note?: string }
 export type PluComparison = { rows: PluRow[]; extras: PluExtra[] }
 
+const appealLinkSource = '^\\s*(?:(?:Відповідь на Online-звернення|Ответ на Online-обращение|Answer to Online-appeal)\\s+)?'
+  + 'https?:\\/\\/support\\.it-enterprise\\.com\\/(?:Inner)?TaskDetails\\.aspx\\?TaskCode=(\\d+)\\s*'
 // Посилання на задачу на початку опису: за шаблоном ITA (разом із зоною заявника «З:Прізвище:») або вписане вручну.
-const appealLink = /^\s*(?:(?:Відповідь на Online-звернення|Ответ на Online-обращение|Answer to Online-appeal)\s+)?https?:\/\/support\.it-enterprise\.com\/(?:Inner)?TaskDetails\.aspx\?TaskCode=\d+\s*[:;,–—-]?\s*(?:З:[^:\n]*:\s*)?/i
-// Зовнішнє звернення має сторінку TaskDetails.aspx, внутрішня задача — InnerTaskDetails.aspx.
-const appealPage = /^https?:\/\/support\.it-enterprise\.com\/TaskDetails\.aspx\?TaskCode=(\d+)/i
+const appealLink = new RegExp(appealLinkSource + '[:;,–—-]?\\s*(?:З:[^:\\n]*:\\s*)?', 'i')
+const appealPrefix = new RegExp(appealLinkSource + ';', 'i')
 
-/** Опис роботи для PLU: для зовнішнього звернення починається з посилання за шаблоном ITA. */
+/** Із «Найменування для журналу» лишає тільки посилання на звернення до «;» включно, а без посилання — порожній рядок. */
+export const pluPrefix = (value: Value | undefined) => (typeof value === 'string' && appealPrefix.exec(value)?.[0].trimStart()) || ''
+
+/** Опис роботи для PLU: префікс задачі та текст запису. Текст, який уже починається з посилання, лишається як є. */
 export function pluText(value: Value | undefined, task?: Entry) {
   const text = typeof value === 'string' ? value : ''
-  const code = appealPage.exec(String(task?.values.url ?? '').trim())?.[1]
-  if (!code || !text.trim() || appealLink.test(text)) return text
-  return 'Відповідь на Online-звернення https://support.it-enterprise.com/TaskDetails.aspx?TaskCode=' + code + ' ;' + text.trimStart()
+  const prefix = pluPrefix(task?.values.pluPrefix)
+  return !prefix || !text.trim() || appealLink.test(text) ? text : prefix + text.trimStart()
 }
 
 const withoutAppealLink = (text: string) => text.replace(appealLink, '')
@@ -66,7 +69,7 @@ function problems(row: Local) {
   else if (String(row.entry.values.start).slice(0, 10) !== String(row.entry.values.end).slice(0, 10)) notes.push('Запис переходить через північ: розділіть його за днями.')
   if (!/^[1-9]\d*$/.test(row.code)) notes.push('У задачі немає числового коду ITA.')
   if (!row.text.trim()) notes.push('Опис порожній.')
-  if (length(row.text) > maxPluText) notes.push('Опис ' + (row.text === row.entry.values.text ? '' : 'разом із посиланням на звернення ') + 'має ' + length(row.text) + ' символів, у PLU вміщується ' + maxPluText + '.')
+  if (length(row.text) > maxPluText) notes.push('Опис ' + (row.text === row.entry.values.text ? '' : 'разом із префіксом задачі ') + 'має ' + length(row.text) + ' символів, у PLU вміщується ' + maxPluText + '.')
   if (row.entry.values.entryFromA === true) notes.push('Запис з «А»: така передача поки не реалізована, внесіть його в ITA вручну.')
   return notes
 }
@@ -98,8 +101,12 @@ export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, 
   const code = (row: Local, item: PluEntry) => row.code === String(item.code)
   const bare = (row: Local, item: PluEntry) => normalize(withoutAppealLink(row.text)) === normalize(withoutAppealLink(item.text))
   pair(undefined, (row, item) => time(row, item) && code(row, item) && normalize(row.text) === normalize(item.text))
-  pair('Опис відрізняється лише посиланням на звернення на початку.', (row, item) => time(row, item) && code(row, item) && bare(row, item))
+  pair('Опис відрізняється лише посиланням на звернення на початку.', (row, item) => {
+    const [own, other] = [appealLink.exec(row.text)?.[1], appealLink.exec(item.text)?.[1]]
+    return time(row, item) && code(row, item) && bare(row, item) && (!own || !other || own === other)
+  })
   const matched = new Set(found.keys())
+  pair('Посилання на інше звернення.', (row, item) => time(row, item) && code(row, item) && bare(row, item))
   pair('Інший опис.', (row, item) => time(row, item) && code(row, item))
   pair('Інша задача.', time)
   pair('Інший час.', (row, item) => code(row, item) && !!row.text.trim() && bare(row, item))
