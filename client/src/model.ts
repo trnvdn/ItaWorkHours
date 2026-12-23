@@ -87,6 +87,10 @@ export async function request<T>(path: string, method = 'GET', body?: unknown, s
 export const newId = () => crypto.randomUUID().replaceAll('-', '')
 export const isBlank = (value?: Value) => value == null || value === '' || (Array.isArray(value) && !value.length)
 
+/** Пояснення, чому поле тимчасово не можна змінити. */
+export const unavailableHint = (entity: Entity, field: Field) => entity.id === 'journal' && field.id === 'entryFromA'
+  ? 'Тимчасово недоступно: ведеться дослідження. Передача типу роботи в ITA поки не реалізована.' : undefined
+
 export function freshEntity(): Entity {
   return {
     id: newId(), version: 0,

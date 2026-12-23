@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CalendarDays, CircleCheck, Clock3, Database, Menu, Plus, Search, Settings2, SlidersHorizontal, X, Zap, CircleHelp, MoveHorizontal } from 'lucide-react'
+import { CalendarDays, CircleCheck, Clock3, Database, GitCompareArrows, Menu, Plus, Search, Settings2, SlidersHorizontal, X, Zap, CircleHelp, MoveHorizontal } from 'lucide-react'
 import { EntityIcon, ErrorNotice, Modal } from './components'
 import { formatDateInput } from './timeInput'
 import { RecordEditor } from './RecordEditor'
@@ -10,10 +10,12 @@ import { WorkspaceTable } from './WorkspaceTable'
 import { AppearanceEditor } from './AppearanceEditor'
 import { ShortcutEditor } from './ShortcutEditor'
 import { ItaSettingsEditor } from './ItaSettingsEditor'
+import { PluCompare } from './PluCompare'
+import { pluJournalReady } from './plu'
 import { bindingLabel, canInvokeWhileTyping, findShortcut, resolveBindings } from './shortcuts'
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
-import { durationFormats, sidebarModes, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today } from './model'
+import { durationFormats, sidebarModes, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today, unavailableHint } from './model'
 import { describeStat, statEvaluator } from './stats'
 import { maxNonWorkingDays, nonWorkingText, parseNonWorkingDays } from './expression'
 import type { Definition, DeleteResult, DurationFormat, Entity, Entry, Preferences, SidebarMode, SmartButton, Values, View, Workspace } from './model'
@@ -87,7 +89,7 @@ function PreferencesDialog({ preferences, close, save, saveClock, previewAppeara
         <ErrorNotice error={error} />
         <div className="editor-stack" role="tabpanel" id={formId + '-panel'} aria-labelledby={formId + '-' + tab}>
         {tab === 'ita' ? <ItaSettingsEditor help={<SettingsHelp label="Інтеграція ITA"
-          text="Дозволяє шукати задачі у зовнішній ITA. Наприклад, введи код задачі у формі й скористайся пошуком в ITA." />} /> :
+          text="Дозволяє шукати задачі в ITA та порівнювати журнал із PLU. Наприклад, введи код задачі у формі й скористайся пошуком в ITA." />} /> :
         <form id={formId} className="editor-stack" onSubmit={async event => {
           event.preventDefault()
           if (clockBusy || busy) return
@@ -274,6 +276,7 @@ export default function App() {
   const [duplicateKey, setDuplicateKey] = useState(0)
   const [revealCount, setRevealCount] = useState(0)
   const [settings, setSettings] = useState(false)
+  const [pluOpen, setPluOpen] = useState(false)
   const [appearancePreview, setAppearancePreview] = useState<Appearance | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [peek, setPeek] = useState(false)
@@ -355,7 +358,7 @@ export default function App() {
   const filtered = workspace && entity && view
     ? selectEntries(entity, view, workspace.preferences.search ? search : '', workspace, today(instant)) : []
   const selectedEntry = filtered.find(item => item.id === selectedEntryId)
-  const dialogOpen = !!(schema || viewDraft || draft || settings)
+  const dialogOpen = !!(schema || viewDraft || draft || settings || pluOpen)
   const compactWidth = workspace?.preferences.compactWidth ?? false
   useLayoutEffect(() => {
     if (dialogOpen) return
@@ -374,7 +377,10 @@ export default function App() {
     setError('')
   }
   function create(target = entity, values: Values = {}) {
-    if (target) setDraft({ entity: target, values })
+    if (!target) return
+    // Недоступні для зміни поля не переносимо в нові записи: зняти їх користувач не зміг би.
+    const fixed = new Set(target.definition.fields.filter(field => unavailableHint(target, field)).map(field => field.id))
+    setDraft({ entity: target, values: Object.fromEntries(Object.entries(values).filter(([id]) => !fixed.has(id))) })
   }
   function edit(entry: Entry, confirmDelete = false) {
     const target = workspace?.entities.find(item => item.id === entry.entityId)
@@ -656,6 +662,8 @@ export default function App() {
               <button className="button outline small" aria-label="Налаштувати подання" onClick={() => setViewDraft({ view, existing: true })}>
                 <SlidersHorizontal size={15} /> <span>Подання</span>{activeFilters > 0 && <span className="count">{activeFilters}</span>}
               </button>
+              {pluJournalReady(entity) && <button className="button outline small" onClick={() => setPluOpen(true)}>
+                <GitCompareArrows size={15} /> Порівняти з PLU</button>}
               <button className="button outline small schema-button" onClick={() => setSchema(entity)}>
                 <Settings2 size={15} /> Схема сутності
               </button>
@@ -688,6 +696,7 @@ export default function App() {
         setViewIds(current => ({ ...current, [entity.id]: remove ? views[0].id : updated.id }))
         setViewDraft(null)
       }} />}
+    {pluOpen && <PluCompare workspace={workspace} close={() => setPluOpen(false)} edit={edit} />}
     {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)} createTask={saveEntry}
       save={async values => {
         const saved = await saveEntry(draft.entity, values, draft.entry)

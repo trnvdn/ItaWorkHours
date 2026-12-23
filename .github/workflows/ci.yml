@@ -43,6 +43,5 @@ jobs:
       - name: Build backend and desktop app
         run: dotnet build ItaWorkHours.slnx -c Release
 
-      # The repository has no .NET test projects yet; this step starts running them as soon as one is added.
       - name: Run .NET tests
         run: dotnet test ItaWorkHours.slnx -c Release --no-build

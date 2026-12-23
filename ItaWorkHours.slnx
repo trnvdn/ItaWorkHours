@@ -3,4 +3,7 @@
   <Folder Name="/server/">
     <Project Path="server/ItaWorkHours.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ItaWorkHours.Tests.csproj" />
+  </Folder>
 </Solution>

@@ -80,8 +80,16 @@ internal static class ItaSettings
 {
     public static void MapItaSettings(this WebApplication app)
     {
-        var settings = app.MapGroup("/api/ita/settings");
-        settings.AddEndpointFilter(async (context, next) =>
+        var settings = app.MapGroup("/api/ita/settings").RequireLocalRequest();
+        settings.MapGet("", (ItaCredentialStore store) => Results.Ok(store.Status()));
+        settings.MapPut("", (ItaCredentialInput input, ItaCredentialStore store) => Results.Ok(store.Save(input)));
+        settings.MapDelete("", (ItaCredentialStore store) => Results.Ok(store.Remove()));
+    }
+
+    /// <summary>Пускає лише запити з цього комп’ютера й не з чужих сайтів, бо вони діють від імені користувача ITA.</summary>
+    public static RouteGroupBuilder RequireLocalRequest(this RouteGroupBuilder group)
+    {
+        group.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
             var request = http.Request;
@@ -93,8 +101,6 @@ internal static class ItaSettings
             try { return await next(context); }
             catch (WorkspaceException error) { return Results.Problem(detail: error.Message, statusCode: error.Status); }
         });
-        settings.MapGet("", (ItaCredentialStore store) => Results.Ok(store.Status()));
-        settings.MapPut("", (ItaCredentialInput input, ItaCredentialStore store) => Results.Ok(store.Save(input)));
-        settings.MapDelete("", (ItaCredentialStore store) => Results.Ok(store.Remove()));
+        return group;
     }
 }
