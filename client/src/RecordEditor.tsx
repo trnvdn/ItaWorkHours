@@ -10,7 +10,7 @@ import { applyDuration, parseDuration, wallTime } from './timeInput'
 import type { DeleteOption, DeleteReferences, DurationFormat, Entity, Entry, Field, Value, Values, Workspace } from './model'
 
 export type Draft = { entity: Entity; entry?: Entry; values: Values; confirmDelete?: boolean }
-type ItaTask = { code: string; title: string; description: string; url: string }
+type ItaTask = { code: string; title: string; description: string; url: string; pluPrefix: string }
 
 export function RecordEditor({ draft, workspace, close, save, remove, duplicate, createTask, title }: {
   draft: Draft; workspace: Workspace; close: () => void; save: (values: Values) => Promise<void>
@@ -112,9 +112,11 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
         fill(titleFieldId, task.title, ['text', 'longText'])
         if (titleFieldId !== 'description') fill('description', task.description, ['text', 'longText'])
         fill('url', task.url, ['url', 'text'])
+        fill('pluPrefix', task.pluPrefix, ['text', 'longText'])
         return updated
       })
-      setLookupNotice('Задачу знайдено в ITA.')
+      setLookupNotice('Задачу знайдено в ITA.' + (task.pluPrefix || !fields.some(field => field.id === 'pluPrefix') ? ''
+        : ' Чи потрібен префікс для PLU, ITA не повідомляє: вставте «Найменування для журналу» в поле «Префікс для PLU», посилання виділиться саме.'))
     } catch (issue) {
       if (!controller.signal.aborted) setError((issue as Error).message)
     } finally {

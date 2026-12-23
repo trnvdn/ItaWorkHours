@@ -11,11 +11,11 @@ import { AppearanceEditor } from './AppearanceEditor'
 import { ShortcutEditor } from './ShortcutEditor'
 import { ItaSettingsEditor } from './ItaSettingsEditor'
 import { PluCompare } from './PluCompare'
-import { pluJournalReady } from './plu'
+import { pluJournalReady, pluPrefix } from './plu'
 import { bindingLabel, canInvokeWhileTyping, findShortcut, resolveBindings } from './shortcuts'
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
-import { durationFormats, sidebarModes, durationText, freshEntity, getValue, localNow, newId, preferenceLabels, request, selectEntries, today, unavailableHint } from './model'
+import { durationFormats, sidebarModes, durationText, freshEntity, getValue, isBlank, localNow, newId, preferenceLabels, request, selectEntries, today, unavailableHint } from './model'
 import { describeStat, statEvaluator } from './stats'
 import { maxNonWorkingDays, nonWorkingText, parseNonWorkingDays } from './expression'
 import type { Definition, DeleteResult, DurationFormat, Entity, Entry, Preferences, SidebarMode, SmartButton, Values, View, Workspace } from './model'
@@ -534,7 +534,8 @@ export default function App() {
 
   async function saveEntry(target: Entity, values: Values, entry?: Entry) {
     const path = '/entities/' + target.id + '/records' + (entry ? '/' + entry.id : '')
-    const saved = await request<Entry>(path, entry ? 'PUT' : 'POST', { values, version: entry?.version })
+    const cleaned = target.id === 'tasks' && !isBlank(values.pluPrefix) ? { ...values, pluPrefix: pluPrefix(values.pluPrefix) || null } : values
+    const saved = await request<Entry>(path, entry ? 'PUT' : 'POST', { values: cleaned, version: entry?.version })
     setWorkspace(current => current && ({
       ...current, records: current.records.some(row => row.id === saved.id)
         ? current.records.map(row => row.id === saved.id && row.version <= saved.version ? saved : row)

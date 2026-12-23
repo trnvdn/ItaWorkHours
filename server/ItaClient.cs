@@ -34,7 +34,12 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
                 ? "InnerTaskDetails.aspx" : "TaskDetails.aspx";
             return new ItaTask(
                 code.ToString(CultureInfo.InvariantCulture), result.Title.Trim(), PlainText(result.BodyHtml),
-                $"https://support.it-enterprise.com/{page}?TaskCode={code.ToString(CultureInfo.InvariantCulture)}");
+                $"https://support.it-enterprise.com/{page}?TaskCode={code.ToString(CultureInfo.InvariantCulture)}",
+                // Online, OnlineConsultant, PhoneConsultant, PublishedTask: лише для них ITA бере посилання на саму задачу.
+                // Префікс від батьківського звернення ITA тут не повертає.
+                result.TaskType is 2 or 4 or 5 or 6
+                    ? $"Відповідь на Online-звернення https://support.it-enterprise.com/TaskDetails.aspx?TaskCode={code.ToString(CultureInfo.InvariantCulture)} ;"
+                    : "");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -95,10 +100,10 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
 
     public void Dispose() => session.Dispose();
 
-    private sealed record TaskResponse(int Code, string? Type, string? Title, string? BodyHtml);
+    private sealed record TaskResponse(int Code, string? Type, int? TaskType, string? Title, string? BodyHtml);
 }
 
-internal sealed record ItaTask(string Code, string Title, string Description, string Url);
+internal sealed record ItaTask(string Code, string Title, string Description, string Url, string PluPrefix);
 
 internal static class ItaApi
 {
