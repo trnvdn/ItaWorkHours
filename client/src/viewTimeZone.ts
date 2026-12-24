@@ -14,6 +14,8 @@ const zoneIds = new Set([
   ...(Intl.supportedValuesOf?.('timeZone') ?? []).filter(id => id !== 'Europe/Kiev').sort(),
 ])
 
+export const zoneName = (id: string) => commonZones[id as keyof typeof commonZones] ?? id.split('/').at(-1)!.replaceAll('_', ' ')
+
 export function timeZoneOptions(selected: string) {
   const ids = zoneIds.has(selected) || !selected ? zoneIds : [...zoneIds, selected]
   return Array.from(ids, id => {

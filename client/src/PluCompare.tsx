@@ -2,10 +2,11 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Copy, Pencil, RefreshCw } from 'lucide-react'
 import { copyText } from './clipboard'
 import { PluTransferDialog } from './PluTransfer'
-import { ErrorNotice, Modal, ValueInput } from './components'
+import { ErrorNotice, Modal, PluTime, ValueInput, ZoneLegend } from './components'
 import { durationText, request, today } from './model'
-import { comparePlu, pluStatuses, pluTime, pluZone, spanMinutes } from './plu'
+import { comparePlu, pluStatuses, pluZone, spanMinutes } from './plu'
 import { formatDateInput } from './timeInput'
+import type { ViewTimeZone } from './viewTimeZone'
 import type { Entry, Workspace } from './model'
 import type { JournalText, PluExtra, PluJournal, PluRow } from './plu'
 
@@ -52,7 +53,6 @@ export function PluCompare({ workspace, close, edit, journalText }: {
 
   const comparison = loaded && comparePlu(workspace, loaded.journal.entries, loaded.from, loaded.to)
   const zone = pluZone(workspace)
-  const shifted = comparison?.rows.some(({ entry: { values } }) => !!values.start && pluTime(values.start, zone) !== values.start)
   const count = (value: PluRow['status']) => comparison?.rows.filter(row => row.status === value).length ?? 0
   const dates = [...new Set([...comparison?.rows.map(row => row.date) ?? [], ...comparison?.extras.map(row => row.plu.date) ?? [],
     ...loaded?.journal.days.map(day => day.date) ?? []])].sort().reverse()
@@ -79,7 +79,7 @@ export function PluCompare({ workspace, close, edit, journalText }: {
       {loaded && comparison && <>
         <p className="view-zone-hint">{loaded.journal.userName && loaded.journal.userName + '. '}
           Тип роботи ITA не повертає, тому він не порівнюється. Рядки, у яких тип «Ж» або зовсім не заповнений, ITA не показує.</p>
-        {shifted && <p className="view-zone-hint">Час записів показано київський, як у PLU. Його переведено з часового поясу журналу: {zone.source}.</p>}
+        <ZoneLegend zone={zone} />
         {!loaded.journal.entries.length && <p className="palette-warning">ITA не повернула жодного рядка за цей період. Якщо записи в PLU є,
           перевірте, чи прив’язано ваш обліковий запис ITA до виконавця.</p>}
         {loaded.journal.skipped > 0 && <p className="palette-warning">Рядків із незрозумілою датою або часом: {loaded.journal.skipped}. У порівнянні їх немає.</p>}
@@ -106,9 +106,9 @@ export function PluCompare({ workspace, close, edit, journalText }: {
             <h3>{formatDateInput(date)}<span>
               Журнал: {durationText(spanMinutes(rows), format)} · PLU: {durationText(spanMinutes(loaded.journal.entries.filter(item => item.date === date)), format)}
               {day && ' · СКД: ' + day.from + (day.to ? '–' + day.to : ', день не завершено') + (day.total ? ', ' + day.total : '')}</span></h3>
-            {shown.map(row => <LocalRow key={row.entry.id} row={row} edit={edit} copy={copy} selected={selected.includes(row.entry.id)}
+            {shown.map(row => <LocalRow key={row.entry.id} row={row} zone={zone} edit={edit} copy={copy} selected={selected.includes(row.entry.id)}
               select={value => setSelected(list => value ? [...list, row.entry.id] : list.filter(id => id !== row.entry.id))} />)}
-            {extras.map(row => <ExtraRow key={row.plu.id} row={row} />)}
+            {extras.map(row => <ExtraRow key={row.plu.id} row={row} zone={zone} />)}
           </section>
         })}
       </>}
@@ -125,14 +125,14 @@ export function PluCompare({ workspace, close, edit, journalText }: {
   </>
 }
 
-function LocalRow({ row, edit, copy, selected, select }: { selected: boolean; select: (value: boolean) => void; row: PluRow; edit: (entry: Entry) => void; copy: (entry: Entry) => Promise<void> }) {
+function LocalRow({ row, zone, edit, copy, selected, select }: { zone: ViewTimeZone | null; selected: boolean; select: (value: boolean) => void; row: PluRow; edit: (entry: Entry) => void; copy: (entry: Entry) => Promise<void> }) {
   const { label, tone } = pluStatuses[row.status]
   return <article className="plu-row">
     <label className="plu-time plu-pick"><input type="checkbox" checked={selected} onChange={event => select(event.target.checked)}
-      aria-label={'Обрати запис: ' + row.from + ' ' + row.code} /><span>{row.from || '—'}–{row.to || '—'}</span></label>
+      aria-label={'Обрати запис: ' + row.from + ' ' + row.code} /><PluTime date={row.own && row.own.date !== row.date ? row.date : ''} from={row.from} to={row.to} own={row.own} zone={zone} /></label>
     <div className="plu-main"><strong>{row.code || 'Без коду'}</strong> <span className="plu-text">{row.text || 'Без опису'}</span>
       {row.plu && row.status === 'differs' && <p className="view-zone-hint">У PLU: {row.plu.from}–{row.plu.to}, {row.plu.code}, {row.plu.text || 'без опису'}</p>}
-      {row.notes.map(note => <p className="view-zone-hint" key={note}>{note}</p>)}</div>
+      {row.notes.map(note => <p className={'plu-reason ' + tone} key={note}>{note}</p>)}</div>
     <span className={'pill ' + tone}>{label}</span>
     <div className="plu-actions">
       {row.text.trim() && row.status !== 'match' && <button className="button icon ghost" type="button" title="Копіювати опис" aria-label={'Копіювати опис: ' + row.from + ' ' + row.code}
@@ -143,11 +143,11 @@ function LocalRow({ row, edit, copy, selected, select }: { selected: boolean; se
   </article>
 }
 
-function ExtraRow({ row: { plu, note } }: { row: PluExtra }) {
+function ExtraRow({ row: { plu, note }, zone }: { row: PluExtra; zone: ViewTimeZone | null }) {
   return <article className="plu-row">
-    <div className="plu-time">{plu.from}–{plu.to}</div>
+    <div className="plu-time"><PluTime date="" from={plu.from} to={plu.to} zone={zone} /></div>
     <div className="plu-main"><strong>{plu.code || 'Без коду'}</strong> <span className="plu-text">{plu.text || 'Без опису'}</span>
-      {note && <p className="view-zone-hint">{note}</p>}</div>
+      {note && <p className="plu-reason amber">{note}</p>}</div>
     <span className="pill purple">Лише в PLU</span><div className="plu-actions" />
   </article>
 }

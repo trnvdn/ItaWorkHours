@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, FileText, Search, Send, Trash2 } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
-import { ErrorNotice, Modal, ValueInput } from './components'
-import { itaPrefix, pluPrefix } from './plu'
+import { ErrorNotice, Modal, ValueInput, ZoneTag } from './components'
+import { itaPrefix, pluPrefix, pluTime, pluZone } from './plu'
 import type { ItaTask, JournalText } from './plu'
 import { PluTaskPicker } from './PluTaskPicker'
 import { RelationSelect } from './RelationSelect'
 import { displayValue, durationText, entryTitle, getValue, isBlank, request, unavailableHint } from './model'
-import { applyDuration, parseDuration, wallTime } from './timeInput'
+import { applyDuration, formatDateInput, parseDuration, wallTime } from './timeInput'
 import type { DeleteOption, DeleteReferences, DurationFormat, Entity, Entry, Field, Value, Values, Workspace } from './model'
 
 export type Draft = { entity: Entity; entry?: Entry; values: Values; confirmDelete?: boolean }
@@ -21,6 +21,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
   title?: string
 }) {
   const [values, setValues] = useState(draft.values)
+  const zone = draft.entity.id === 'journal' ? pluZone(workspace) : null
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(draft.confirmDelete ?? false)
   const [error, setError] = useState('')
@@ -167,9 +168,11 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
               </button>}
               onChange={value => changeValue(field, value)} />
             return <div className="field-label" key={field.id}>
-              {field.type !== 'boolean' && <span>{field.name}{field.required && <span className="required"> *</span>}</span>}
+              {field.type !== 'boolean' && <span>{field.name}{field.required && <span className="required"> *</span>}
+                {field.type === 'dateTime' && zone && <> <ZoneTag id={zone.source} main={false} /></>}</span>}
               {copyTargets.length ? <div className="field-copy">{input}
                 {copyTargets.map(target => <CopyFieldButton key={target.title} {...target} announce={setCopyStatus} warn={setError} />)}</div> : input}
+              {field.type === 'dateTime' && zone && pluTime(values[field.id], zone) && <span className="zone-legend">{formatDateInput(pluTime(values[field.id], zone), workspace.preferences.use12HourClock)} <ZoneTag id={zone.target} main /></span>}
               {field === codeField && <PluTaskPicker pick={code => {
                 changeValue(field, field.type === 'number' ? Number(code) : code)
                 void lookup(code)

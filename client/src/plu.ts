@@ -1,7 +1,7 @@
 import { wallTime } from './timeInput'
-import { convertViewTime } from './viewTimeZone'
+import { convertViewTime, zoneName } from './viewTimeZone'
 import type { ViewTimeZone } from './viewTimeZone'
-import type { Entity, Entry, Value, Workspace } from './model'
+import type { Entity, Entry, Value, View, Workspace } from './model'
 
 export type PluEntry = {
   id: number; date: string; from: string; to: string; code: number; text: string
@@ -13,15 +13,21 @@ export type PluTask = { code: string; title: string; objectCode: string; orderCo
 
 export type PluDraft = { date: string; from: string; to: string; code: number; text: string; place: string }
 export type PluTransfer = {
-  recordId: string; state: keyof typeof transferStates; draft?: PluDraft | null; pluId?: number | null; message?: string | null
+  recordId: string; state: keyof typeof transferStates; draft?: PluDraft | null; pluId?: number | null; message?: string | null; kind?: PluRefusalKind | null
 }
 
 export const pluPlaces = { Д: 'робота вдома', К: 'відрядження', Г: 'готель', Я: 'інше' } as const
+export type PluRefusalKind = keyof typeof refusalKinds
+export const refusalKinds = {
+  exists: { label: 'Вже є', tone: 'green' },
+  overlap: { label: 'Перетин', tone: 'amber' },
+  problem: { label: 'Проблема', tone: 'red' },
+} as const
 export const transferStates = {
   created: { label: 'Створено', tone: 'green' },
   unverified: { label: 'Створено, не звірено', tone: 'amber' },
   unknown: { label: 'Результат невідомий', tone: 'amber' },
-  refused: { label: 'Не створено', tone: 'purple' },
+  refused: { label: 'Не створено', tone: 'red' },
   notSent: { label: 'Не надіслано', tone: 'purple' },
   skipped: { label: 'Пропущено', tone: 'blue' },
 } as const
@@ -30,11 +36,12 @@ export const pluStatuses = {
   match: { label: 'Є в PLU', tone: 'green' },
   differs: { label: 'Відрізняється', tone: 'amber' },
   overlap: { label: 'Перетин', tone: 'amber' },
-  blocked: { label: 'Потребує уваги', tone: 'amber' },
+  blocked: { label: 'Потребує уваги', tone: 'red' },
   missing: { label: 'Немає в PLU', tone: 'blue' },
 } as const
 export type PluStatus = keyof typeof pluStatuses
-export type PluRow = { entry: Entry; date: string; from: string; to: string; code: string; text: string; status: PluStatus; notes: string[]; plu?: PluEntry }
+export type PluRow = { entry: Entry; date: string; from: string; to: string; code: string; text: string; status: PluStatus; notes: string[]; plu?: PluEntry; own: OwnTime | null }
+export type OwnTime = { date: string; from: string; to: string }
 export type PluExtra = { plu: PluEntry; note?: string }
 export type PluComparison = { rows: PluRow[]; extras: PluExtra[] }
 
@@ -75,24 +82,40 @@ export function pluJournalReady(journal?: Entity) {
     journal?.definition.fields.some(field => field.id === 'task' && field.type === 'relation' && field.targetEntityId === 'tasks'))
 }
 
-/** PLU веде київський час. Пояс самого журналу задає його подання, що переводить час у київський, інакше це пояс комп’ютера. */
-export function pluZone(workspace: Workspace): ViewTimeZone {
-  const target = 'Europe/Kyiv'
+const mainZone = 'Europe/Kyiv'
+
+/** PLU веде київський час. Переведення вмикає подання журналу з цільовим київським поясом. Без нього час лишається як є. */
+export function pluZone(workspace: Workspace): ViewTimeZone | null {
   const views = workspace.entities.find(entity => entity.id === 'journal')?.definition.views
-  return { source: views?.find(view => view.timeZone?.target === target)?.timeZone?.source ?? Intl.DateTimeFormat().resolvedOptions().timeZone, target }
+  return views?.find(view => view.timeZone?.target === mainZone && view.timeZone.source !== mainZone)?.timeZone ?? null
 }
 
-export const pluTime = (value: Value | undefined, zone: ViewTimeZone) => typeof value === 'string' ? convertViewTime(value, zone) ?? '' : ''
+/** Чий час видно в колонках подання. Без налаштованого переведення підпис зайвий. */
+export function shownZone(workspace: Workspace, entity: Entity, view: View) {
+  if (view.timeZone && view.timeZone.source !== view.timeZone.target) return { id: view.timeZone.target, main: view.timeZone.target === mainZone }
+  const zone = entity.id === 'journal' ? pluZone(workspace) : null
+  return zone && { id: view.timeZone?.target ?? zone.source, main: false }
+}
+
+export const pluTime = (value: Value | undefined, zone: ViewTimeZone | null) =>
+  typeof value !== 'string' ? '' : zone ? convertViewTime(value, zone) ?? '' : value
+
+/** Час із журналу, якщо для PLU його переведено. */
+export function ownTime(entry: Entry | undefined, zone: ViewTimeZone | null): OwnTime | null {
+  const { start, end } = entry?.values ?? {}
+  return zone && typeof start === 'string' && typeof end === 'string'
+    ? { date: start.slice(0, 10), from: start.slice(11), to: end.slice(11) } : null
+}
 
 type Local = Omit<PluRow, 'status' | 'notes' | 'plu'> & { start: number | null; end: number | null }
 
-function localRow(entry: Entry, tasks: Map<string, Entry>, zone: ViewTimeZone): Local {
+function localRow(entry: Entry, tasks: Map<string, Entry>, zone: ViewTimeZone | null): Local {
   const { text } = entry.values
   const task = tasks.get(String(entry.values.task ?? ''))
   const from = pluTime(entry.values.start, zone)
   const to = pluTime(entry.values.end, zone)
   return {
-    entry, date: (from || to).slice(0, 10), from: from.slice(11), to: to.slice(11), text: pluText(text, task),
+    entry, own: ownTime(entry, zone), date: (from || to).slice(0, 10), from: from.slice(11), to: to.slice(11), text: pluText(text, task),
     code: String(task?.values.code ?? '').trim(), start: wallTime(from), end: wallTime(to),
   }
 }
@@ -143,7 +166,11 @@ export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, 
   })
   const matched = new Set(found.keys())
   pair('Посилання на інше звернення.', (row, item) => time(row, item) && code(row, item) && bare(row, item))
+  const ownHours = (row: Local, item: PluEntry) => !!row.own && row.own.from === item.from && row.own.to === item.to && code(row, item)
+  const ownNote = zone ? 'У PLU внесено місцевий час (' + zoneName(zone.source) + '), а не київський.' : ''
+  pair(ownNote, (row, item) => ownHours(row, item) && bare(row, item))
   pair('Інший опис.', (row, item) => time(row, item) && code(row, item))
+  pair(ownNote + ' Інший опис.', ownHours)
   pair('Інша задача.', time)
   pair('Інший час.', (row, item) => code(row, item) && !!row.text.trim() && bare(row, item))
 
@@ -152,7 +179,7 @@ export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, 
     a.date === b.date && !!a.from && !!a.to && !!b.from && !!b.to && minutes(a.from) < minutes(b.to) && minutes(b.from) < minutes(a.to)
 
   const rows = locals.map((row): PluRow => {
-    const base = { entry: row.entry, date: row.date, from: row.from, to: row.to, code: row.code, text: row.text }
+    const base = { entry: row.entry, own: row.own, date: row.date, from: row.from, to: row.to, code: row.code, text: row.text }
     const pairing = found.get(row)
     if (pairing) {
       const notes = pairing.note ? [pairing.note] : []

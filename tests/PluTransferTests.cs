@@ -13,7 +13,7 @@ public sealed class PluTransferTests : IAsyncLifetime
     private readonly string file = Path.Combine(Path.GetTempPath(), "plu-" + Guid.NewGuid().ToString("N") + ".sqlite");
     private readonly PluTransferGate gate = new();
     private readonly FakeIta ita = new();
-    private string zone = "Europe/Kyiv";
+    private string? zone;
     private PluClient client = null!;
     private ItaClient tasks = null!;
 
@@ -255,6 +255,8 @@ public sealed class PluTransferTests : IAsyncLifetime
             if (reason is null) Assert.Null(plan[id].Reason);
             else Assert.Contains(reason, plan[id].Reason);
         }
+        Assert.Equal(["exists", "problem", "overlap", "exists", "overlap", null],
+            new[] { "transferred", "fromA", "cross1", "exists", "moved", "fits" }.Select(id => plan[id].Kind));
         Assert.Equal("опис", plan["inner-entry"].Draft!.Text);
         Assert.StartsWith("https://support.it-enterprise.com/InnerTaskDetails", plan["inner-link"].Draft!.Text);
         Assert.Empty(ita.Adds);
@@ -351,7 +353,8 @@ public sealed class PluTransferTests : IAsyncLifetime
     [InlineData("UTC", "2026-07-22", "09:00", "10:00", "2026-07-22 12:00-13:00")]
     [InlineData("UTC", "2026-12-22", "09:00", "10:00", "2026-12-22 11:00-12:00")]
     [InlineData("Europe/Kyiv", "2026-12-22", "09:00", "10:00", "2026-12-22 09:00-10:00")]
-    public async Task Time_is_sent_in_kyiv_zone(string source, string date, string from, string to, string? expected)
+    [InlineData(null, "2026-12-22", "09:00", "10:00", "2026-12-22 09:00-10:00")]
+    public async Task Time_is_sent_in_kyiv_zone(string? source, string date, string from, string to, string? expected)
     {
         zone = source;
         ita.Rows.Add(new(2, "2026-07-20", "09:00", "10:00", 5, "старий рядок", "Д"));
@@ -373,6 +376,14 @@ public sealed class PluTransferTests : IAsyncLifetime
         await Entry("inside", "13:30", "14:30");
         Assert.Null((await Plan("after")).Rows[0].Reason);
         Assert.Contains("Перетин із PLU 13:00–15:30", (await Plan("inside")).Rows[0].Reason);
+        // Рядок із тими самими годинами, що в журналі, внесли без переведення.
+        ita.Rows.Add(new(51, "2026-12-22", "17:00", "18:00", 1001, "інше", "Д"));
+        await Entry("raw", "17:00", "18:00");
+        await Entry("before", "16:30", "16:50");
+        var raw = (await Plan("before")).Rows[0];
+        Assert.Equal("overlap", raw.Kind);
+        Assert.Contains("внесено за місцевим часом", raw.Reason);
+        Assert.DoesNotContain("місцевим", (await Plan("inside")).Rows[0].Reason);
         zone = "немає";
         await Assert.ThrowsAsync<WorkspaceException>(() => Plan("after"));
     }

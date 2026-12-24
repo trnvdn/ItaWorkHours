@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarDays, CircleCheck, Clock3, Database, GitCompareArrows, Menu, Plus, Search, Send, Settings2, SlidersHorizontal, X, Zap, CircleHelp, MoveHorizontal } from 'lucide-react'
-import { EntityIcon, ErrorNotice, Modal } from './components'
+import { EntityIcon, ErrorNotice, Modal, ZoneTag } from './components'
 import { formatDateInput, wallTime } from './timeInput'
 import { RecordEditor } from './RecordEditor'
 import type { Draft } from './RecordEditor'
@@ -12,7 +12,7 @@ import { ShortcutEditor } from './ShortcutEditor'
 import { ItaSettingsEditor } from './ItaSettingsEditor'
 import { PluCompare } from './PluCompare'
 import { copyText } from './clipboard'
-import { itaPrefix, pluJournalReady, pluPrefix, pluText, prefixUnknown } from './plu'
+import { itaPrefix, pluJournalReady, pluPrefix, pluText, prefixUnknown, shownZone } from './plu'
 import { PluTransferDialog } from './PluTransfer'
 import type { ItaTask, JournalText } from './plu'
 import { bindingLabel, canInvokeWhileTyping, findShortcut, resolveBindings } from './shortcuts'
@@ -383,6 +383,7 @@ export default function App() {
 
   const entity = workspace?.entities.find(item => item.id === entityId) ?? workspace?.entities[0]
   const view = entity?.definition.views.find(item => item.id === viewIds[entity.id]) ?? entity?.definition.views[0]
+  const zone = workspace && entity && view ? shownZone(workspace, entity, view) : null
   const filtered = workspace && entity && view
     ? selectEntries(entity, view, workspace.preferences.search ? search : '', workspace, today(instant)) : []
   const selectedEntry = filtered.find(item => item.id === selectedEntryId)
@@ -706,8 +707,7 @@ export default function App() {
         <section className="data-card" aria-label="Таблиця записів">
           <div className="data-heading">
             <div className="table-title"><h2>Записи</h2>
-              {view.timeZone && <span className="view-zone-badge" title={view.timeZone.source + ' → ' + view.timeZone.target}>
-                {view.timeZone.target}</span>}
+              {zone && <span className="view-zone-badge">{zone.main ? 'Головний час' : view.timeZone ? 'Переведений час' : 'Місцевий час'} <ZoneTag {...zone} /></span>}
             </div>
             {workspace.preferences.totals && <ViewSummary entity={entity} records={records} filtered={filtered} view={view}
               durationFormat={workspace.preferences.durationFormat} workspace={workspace} localDate={today(instant)} />}
