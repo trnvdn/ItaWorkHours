@@ -48,6 +48,16 @@ public sealed class PluClientTests
         Assert.Null(journal.DaysError);
     }
 
+    [Theory]
+    [InlineData("""[{"DateFrom":"/Date(1766394854000)/","DateTo":"/Date(1766426520000)/"}]""")]
+    [InlineData("""[{"from":"2026-12-22T09:14:14"}]""")]
+    public async Task Unreadable_days_are_reported(string days)
+    {
+        var journal = await new FakeIta { Days = days }.Client().Journal(From, To, default);
+        Assert.Empty(journal.Days);
+        Assert.Contains("незрозумілому форматі: 1", journal.DaysError);
+    }
+
     [Fact]
     public async Task Failed_days_do_not_hide_the_journal()
     {
