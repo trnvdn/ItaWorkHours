@@ -96,7 +96,7 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
     {
         if (!Places.Contains(place)) throw new WorkspaceException("Виберіть місце виконання зі списку.");
         if (timeZone is not null && !WorkspaceRules.IsTimeZone(timeZone)) throw new WorkspaceException("Не вдалося визначити часовий пояс журналу.");
-        // Без налаштованого переведення час журналу вже київський.
+        // Клієнт не передає пояс, лише коли журнал ведеться за київським часом.
         var source = timeZone is null ? Local.Kyiv : TimeZoneInfo.FindSystemTimeZoneById(timeZone);
         var rows = await db.Records.AsNoTracking().Where(row => row.EntityId == "journal" || row.EntityId == "tasks").ToListAsync(cancellationToken);
         var journal = rows.Where(row => row.EntityId == "journal").Select(row => new Local(row.ToDto(), source)).ToDictionary(row => row.Record.Id);
