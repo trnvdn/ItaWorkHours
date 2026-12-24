@@ -3,11 +3,12 @@ import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Send, Trash2, Zap } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
-import { EntityIcon, ErrorNotice, ValueInput } from './components'
+import { EntityIcon, ErrorNotice, ValueInput, ZoneTag } from './components'
 import { displayValue, durationText, entryTitle, entryValue, getValue, isBlank, unavailableHint } from './model'
 import { appearancePalette, defaultAppearance } from './appearance'
 import { columnAttrs } from './columnStyle'
 import type { Entity, Entry, Field, SmartButton, Value, Values, View, Workspace } from './model'
+import { pluZone, shownZone } from './plu'
 import type { ViewTimeZone } from './viewTimeZone'
 import { convertViewTime } from './viewTimeZone'
 
@@ -91,6 +92,8 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
     workspace.preferences.columnWidths?.[entity.id + '/' + view.id] ?? {})
   const drag = useRef<{ x: number; width: number } | null>(null)
   const inlineForm = useRef<HTMLFormElement>(null)
+  const zone = shownZone(workspace, entity, view)
+  const journalZone = entity.id === 'journal' ? pluZone(workspace) : null
   const surface = appearancePalette(workspace.preferences.appearance ?? defaultAppearance)
   const columns = view.columns.map(id => entity.definition.fields.find(field => field.id === id)).filter(field => field !== undefined)
   const groupField = entity.definition.fields.find(field => field.id === view.groupBy)
@@ -180,7 +183,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
         <fieldset className="inline-fields" disabled={saving}>
           {entity.definition.fields.filter(field => field.type !== 'duration' && field.type !== 'taskDuration').map(field =>
             <div key={field.id} className="field-label" data-type={field.type} data-invalid={fieldErrors[field.id] ? true : undefined}>
-              {field.type !== 'boolean' && <span>{field.name}{field.required && ' *'}</span>}
+              {field.type !== 'boolean' && <span>{field.name}{field.required && ' *'}{field.type === 'dateTime' && journalZone && <> <ZoneTag id={journalZone.source} main={false} /></>}</span>}
               <ValueInput field={field} workspace={workspace} value={inline.values[field.id]} unavailable={unavailableHint(entity, field)}
                 onChange={value => {
                   setFieldErrors(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== field.id)))
@@ -253,7 +256,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
       <table ref={tableRef} style={{ minWidth: columns.reduce((sum, field) => sum + (widths[field.id] ?? defaultColumnWidth(field)), 84) }}>
         <colgroup>{columns.map(field => <col key={field.id} style={{ width: widths[field.id] ?? defaultColumnWidth(field) }} />)}<col style={{ width: 84 }} /></colgroup>
         <thead><tr>{columns.map(field => <th key={field.id} scope="col" {...columnAttrs(view.columnStyles?.[field.id], 'head', surface)}>
-          {field.name}{view.sortBy === field.id && (view.descending ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
+          {field.name}{field.type === 'dateTime' && zone && <> <ZoneTag {...zone} /></>}{view.sortBy === field.id && (view.descending ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
           <div className="column-resize" role="separator" aria-orientation="vertical" aria-label={'Ширина колонки ' + field.name}
             aria-valuemin={96} aria-valuenow={widths[field.id] ?? defaultColumnWidth(field)} tabIndex={0}
             onPointerDown={event => {

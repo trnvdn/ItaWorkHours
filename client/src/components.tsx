@@ -5,9 +5,30 @@ import { entryTitle } from './model'
 import { DateInput } from './DateInput'
 import { defaultRules } from './dateBlocks'
 import { RelationSelect } from './RelationSelect'
+import { formatDateInput } from './timeInput'
+import { zoneName } from './viewTimeZone'
+import type { ViewTimeZone } from './viewTimeZone'
+import type { OwnTime } from './plu'
 import type { Field, Value, Workspace } from './model'
 
 const icons = { journal: BookOpen, tasks: ClipboardList, folder: Folder, people: Users, tag: Tag, calendar: CalendarDays }
+
+/** Чий це час: головний, у який переводимо, чи місцевий. */
+export function ZoneTag({ id, main }: { id: string; main: boolean }) {
+  return <span className={main ? 'zone-tag main' : 'zone-tag'} title={(main ? 'Головний час, як у PLU: ' : 'Місцевий час, як у журналі: ') + id}>{zoneName(id)}</span>
+}
+
+export function PluTime({ date, from, to, own, zone }: OwnTime & { own?: OwnTime | null; zone: ViewTimeZone | null }) {
+  const span = (item: OwnTime) => (item.from || '—') + '–' + (item.to || '—')
+  return <span className="plu-hours">{date && <span>{formatDateInput(date)}</span>}
+    <span>{span({ date, from, to })} {zone && <ZoneTag id={zone.target} main />}</span>
+    {zone && own && <span className="plu-own">{date && own.date !== date && formatDateInput(own.date).slice(0, 5) + ' '}{span(own)} <ZoneTag id={zone.source} main={false} /></span>}
+  </span>
+}
+
+export function ZoneLegend({ zone }: { zone: ViewTimeZone | null }) {
+  return zone && <p className="zone-legend"><ZoneTag id={zone.target} main /> головний час, саме він у PLU. <ZoneTag id={zone.source} main={false} /> місцевий час, як у журналі.</p>
+}
 
 export function EntityIcon({ name, size = 18 }: { name: string; size?: number }) {
   const Icon = icons[name as keyof typeof icons] ?? Folder
