@@ -190,7 +190,8 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         if (row.PluId is not null) await Mark(row.RecordId, false, null);
         row.State = PluTransferRow.Dismissed;
         row.Message = row.PluId is null ? "Ви підтвердили, що рядка в ITA немає." : $"Рядок №{row.PluId} видалено з PLU, запис можна перенести знову.";
-        row.PluId = null;
+        // Видалений рядок більше не доводить, що ITA приймає час за цією задачею.
+        (row.PluId, row.CheckedAt) = (null, null);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         WorkspaceChanges.Notify(db);
