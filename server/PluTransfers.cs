@@ -14,8 +14,8 @@ internal static class PluTransferState
 internal sealed record PluPlanRow(string RecordId, int Version, PluDraft? Draft, string? Order, string? Period, string? Reason);
 internal sealed record PluPlan(string UserName, PluPlanRow[] Rows);
 internal sealed record PluTransferResult(string RecordId, string State, PluDraft? Draft, long? PluId, string? Message);
-internal sealed record PluPlanInput(string[]? RecordIds, string? Place);
-internal sealed record PluSendInput(string? RecordId, int Version, PluDraft? Draft, string? UserName);
+internal sealed record PluPlanInput(string[]? RecordIds, string? Place, string? TimeZone);
+internal sealed record PluSendInput(string? RecordId, int Version, PluDraft? Draft, string? UserName, string? TimeZone);
 
 /// <summary>Спільне для всіх запитів: одне надсилання за раз і відповіді ITA, які не треба питати вдруге.</summary>
 internal sealed class PluTransferGate
@@ -45,13 +45,13 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
     // Лише коди з підтвердженою назвою, придатні для звичайної роботи.
     private static readonly string[] Places = ["Д", "К", "Г", "Я"];
 
-    public async Task<PluPlan> Plan(string[]? recordIds, string? place, CancellationToken cancellationToken)
+    public async Task<PluPlan> Plan(string[]? recordIds, string? place, string? timeZone, CancellationToken cancellationToken)
     {
         if (recordIds is not { Length: > 0 and <= MaxRecords } || recordIds.Distinct().Count() != recordIds.Length)
             throw new WorkspaceException($"Виберіть від 1 до {MaxRecords} записів.");
         // Задачу могли щойно виправити в ITA, тож кожен перегляд читає її заново.
         gate.Forget();
-        return await Prepare(recordIds, place, cancellationToken);
+        return await Prepare(recordIds, place, timeZone, cancellationToken);
     }
 
     public async Task<PluTransferResult> Send(PluSendInput input, CancellationToken cancellationToken)
@@ -63,7 +63,7 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         {
             PluTransferResult NotSent(string reason) => new(input.RecordId, PluTransferState.NotSent, draft, null, reason);
             PluPlan plan;
-            try { plan = await Prepare([input.RecordId], draft.Place, cancellationToken); }
+            try { plan = await Prepare([input.RecordId], draft.Place, input.TimeZone, cancellationToken); }
             catch (WorkspaceException error) { return NotSent(error.Message); }
             var row = plan.Rows[0];
             if (row.Reason is { } reason) return NotSent(reason);
@@ -85,11 +85,13 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         finally { gate.Sending.Release(); }
     }
 
-    private async Task<PluPlan> Prepare(string[] recordIds, string? place, CancellationToken cancellationToken)
+    private async Task<PluPlan> Prepare(string[] recordIds, string? place, string? timeZone, CancellationToken cancellationToken)
     {
         if (!Places.Contains(place)) throw new WorkspaceException("Виберіть місце виконання зі списку.");
+        if (!WorkspaceRules.IsTimeZone(timeZone)) throw new WorkspaceException("Не вдалося визначити часовий пояс журналу.");
+        var source = TimeZoneInfo.FindSystemTimeZoneById(timeZone!);
         var rows = await db.Records.AsNoTracking().Where(row => row.EntityId == "journal" || row.EntityId == "tasks").ToListAsync(cancellationToken);
-        var journal = rows.Where(row => row.EntityId == "journal").Select(row => new Local(row.ToDto())).ToDictionary(row => row.Record.Id);
+        var journal = rows.Where(row => row.EntityId == "journal").Select(row => new Local(row.ToDto(), source)).ToDictionary(row => row.Record.Id);
         var tasks = rows.Where(row => row.EntityId == "tasks").Select(row => row.ToDto()).ToDictionary(row => row.Id);
         var selected = recordIds.Select(id => journal.GetValueOrDefault(id) ?? throw new WorkspaceException("Запис журналу не знайдено. Оновіть вікно.", 404)).ToArray();
 
@@ -159,7 +161,7 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         if (!int.TryParse(Value(task, "code"), NumberStyles.None, CultureInfo.InvariantCulture, out var code) || code <= 0) return "У задачі немає числового коду ITA.";
         if (row.Start is null || row.End is null) return "Не вказано початок або кінець.";
         if (row.End <= row.Start) return "Кінець має бути пізніше за початок.";
-        if (row.Start.Value.Date != row.End.Value.Date) return "Запис переходить через північ: розділіть його за днями.";
+        if (row.Start.Value.Date != row.End.Value.Date) return "За київським часом запис переходить через північ: розділіть його за днями.";
         if (string.IsNullOrWhiteSpace(row.Text("text"))) return "Опис порожній.";
         var other = journal.FirstOrDefault(item => item != row && item.Start < row.End && row.Start < item.End);
         return other is null ? null : $"Перетин із записом журналу {other.From}–{other.To}.";
@@ -293,19 +295,23 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         _ => ""
     };
 
-    private sealed class Local(RecordDto record)
+    /// <summary>Запис журналу з часом, переведеним у київський: PLU іншого не знає.</summary>
+    private sealed class Local(RecordDto record, TimeZoneInfo source)
     {
+        private static readonly TimeZoneInfo Kyiv = TimeZoneInfo.FindSystemTimeZoneById("Europe/Kyiv");
+
         public RecordDto Record { get; } = record;
-        public DateTime? Start { get; } = Moment(record, "start");
-        public DateTime? End { get; } = Moment(record, "end");
+        public DateTime? Start { get; } = Moment(record, "start", source);
+        public DateTime? End { get; } = Moment(record, "end", source);
         public string Date => Start!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         public string From => Start!.Value.ToString("HH:mm", CultureInfo.InvariantCulture);
         public string To => End!.Value.ToString("HH:mm", CultureInfo.InvariantCulture);
         public string Text(string field) => Record.Values.GetValueOrDefault(field) is { ValueKind: JsonValueKind.String } value ? value.GetString()! : "";
         public bool Flag(string field) => Record.Values.GetValueOrDefault(field).ValueKind == JsonValueKind.True;
 
-        private static DateTime? Moment(RecordDto record, string field) => DateTime.TryParseExact(Value(record, field), "yyyy-MM-dd'T'HH:mm",
-            CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment) ? moment : null;
+        private static DateTime? Moment(RecordDto record, string field, TimeZoneInfo source) => DateTime.TryParseExact(Value(record, field), "yyyy-MM-dd'T'HH:mm",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment) && !source.IsInvalidTime(moment)
+            ? TimeZoneInfo.ConvertTime(moment, source, Kyiv) : null;
     }
 
     private const string Appeal = @"\A\s*(?:(?:Відповідь на Online-звернення|Ответ на Online-обращение|Answer to Online-appeal)\s+)?" +

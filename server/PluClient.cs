@@ -289,7 +289,7 @@ internal static class PluApi
             q?.Length > 200 ? throw new WorkspaceException("Запит задовгий.") : Results.Ok(await client.Tasks(q, cancellationToken)));
 
         plu.MapPost("/transfers/plan", async (PluPlanInput input, PluTransfers transfers, CancellationToken cancellationToken) =>
-            Results.Ok(await transfers.Plan(input.RecordIds, input.Place, cancellationToken)));
+            Results.Ok(await transfers.Plan(input.RecordIds, input.Place, input.TimeZone, cancellationToken)));
         plu.MapPost("/transfers", async (PluSendInput input, PluTransfers transfers, CancellationToken cancellationToken) =>
             Results.Ok(await transfers.Send(input, cancellationToken)));
     }

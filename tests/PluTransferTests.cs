@@ -13,6 +13,7 @@ public sealed class PluTransferTests : IAsyncLifetime
     private readonly string file = Path.Combine(Path.GetTempPath(), "plu-" + Guid.NewGuid().ToString("N") + ".sqlite");
     private readonly PluTransferGate gate = new();
     private readonly FakeIta ita = new();
+    private string zone = "Europe/Kyiv";
     private PluClient client = null!;
     private ItaClient tasks = null!;
 
@@ -245,7 +246,7 @@ public sealed class PluTransferTests : IAsyncLifetime
         ita.Rows.Add(new(61, "2026-12-22", "10:00", "10:10", 1001, Prefix + "зсунутий", "Д"));
         string[] ids = ["transferred", "fromA", "nocode-entry", "noend", "backwards", "blank", "long", "fits", "cross1", "exists", "moved",
             "inner-entry", "offline-entry", "inner-link"];
-        var plan = (await Service().Plan(ids, "Д", default)).Rows.ToDictionary(row => row.RecordId);
+        var plan = (await Service().Plan(ids, "Д", zone, default)).Rows.ToDictionary(row => row.RecordId);
 
         string?[] expected = ["Уже позначено", "«А»", "немає числового коду", "початок або кінець", "пізніше", "порожній", "має 255 символів", null,
             "Перетин із записом журналу 04:20–04:50", "уже є в PLU: №60", "з іншим часом: 10:00–10:10", null, "Не вдалося перевірити задачу", null];
@@ -342,6 +343,40 @@ public sealed class PluTransferTests : IAsyncLifetime
         Assert.Equal("2244-13-7", (await Plan("a")).Rows[0].Order);
     }
 
+    [Theory]
+    [InlineData("Europe/Prague", "2026-12-22", "09:00", "10:00", "2026-12-22 10:00-11:00")]
+    [InlineData("Europe/Prague", "2026-07-22", "09:00", "10:00", "2026-07-22 10:00-11:00")]
+    [InlineData("Europe/Prague", "2026-12-22", "23:10", "23:50", "2026-12-23 00:10-00:50")]
+    [InlineData("Europe/Prague", "2026-12-22", "22:30", "23:30", null)]
+    [InlineData("UTC", "2026-07-22", "09:00", "10:00", "2026-07-22 12:00-13:00")]
+    [InlineData("UTC", "2026-12-22", "09:00", "10:00", "2026-12-22 11:00-12:00")]
+    [InlineData("Europe/Kyiv", "2026-12-22", "09:00", "10:00", "2026-12-22 09:00-10:00")]
+    public async Task Time_is_sent_in_kyiv_zone(string source, string date, string from, string to, string? expected)
+    {
+        zone = source;
+        ita.Rows.Add(new(2, "2026-07-20", "09:00", "10:00", 5, "старий рядок", "Д"));
+        await Entry("a", from, to);
+        await Change("a", "start", date + "T" + from);
+        await Change("a", "end", date + "T" + to);
+        if (expected is null) { Assert.Contains("через північ", (await Plan("a")).Rows[0].Reason); return; }
+        Assert.Equal(PluTransferState.Created, (await Transfer("a")).State);
+        var record = JsonDocument.Parse(Assert.Single(ita.Adds)).RootElement.GetProperty("Record");
+        Assert.Equal(expected, $"{record.GetProperty("date")} {record.GetProperty("time_from")}-{record.GetProperty("time_to")}");
+    }
+
+    [Fact]
+    public async Task Overlaps_are_compared_in_kyiv_zone()
+    {
+        zone = "Europe/Prague";
+        ita.Rows.Add(new(50, "2026-12-22", "13:00", "15:30", 9, "хтось", "Д"));
+        await Entry("after", "14:30", "15:55");
+        await Entry("inside", "13:30", "14:30");
+        Assert.Null((await Plan("after")).Rows[0].Reason);
+        Assert.Contains("Перетин із PLU 13:00–15:30", (await Plan("inside")).Rows[0].Reason);
+        zone = "немає";
+        await Assert.ThrowsAsync<WorkspaceException>(() => Plan("after"));
+    }
+
     [Fact]
     public async Task Line_breaks_count_as_two_characters()
     {
@@ -364,9 +399,9 @@ public sealed class PluTransferTests : IAsyncLifetime
         return await Send(plan with { Rows = [plan.Rows[0] with { Draft = plan.Rows[0].Draft ?? new("2026-12-22", "09:00", "10:00", 1001, "опис", "Д") }] });
     }
 
-    private Task<PluPlan> Plan(string id) => Service().Plan([id], "Д", default);
+    private Task<PluPlan> Plan(string id) => Service().Plan([id], "Д", zone, default);
     private Task<PluTransferResult> Send(PluPlan plan) =>
-        Service().Send(new(plan.Rows[0].RecordId, plan.Rows[0].Version, plan.Rows[0].Draft, plan.UserName), default);
+        Service().Send(new(plan.Rows[0].RecordId, plan.Rows[0].Version, plan.Rows[0].Draft, plan.UserName, zone), default);
     private PluTransfers Service() => new(Db(), client, tasks, gate);
     private WorkspaceDb Db() => new(new DbContextOptionsBuilder<WorkspaceDb>().UseSqlite("Data Source=" + file).Options);
 

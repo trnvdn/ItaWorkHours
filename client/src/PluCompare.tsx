@@ -4,7 +4,7 @@ import { copyText } from './clipboard'
 import { PluTransferDialog } from './PluTransfer'
 import { ErrorNotice, Modal, ValueInput } from './components'
 import { durationText, request, today } from './model'
-import { comparePlu, pluStatuses, spanMinutes } from './plu'
+import { comparePlu, pluStatuses, pluTime, pluZone, spanMinutes } from './plu'
 import { formatDateInput } from './timeInput'
 import type { Entry, Workspace } from './model'
 import type { JournalText, PluExtra, PluJournal, PluRow } from './plu'
@@ -51,6 +51,8 @@ export function PluCompare({ workspace, close, edit, journalText }: {
   useEffect(() => { readFirst(); return () => active.current?.abort() }, [])
 
   const comparison = loaded && comparePlu(workspace, loaded.journal.entries, loaded.from, loaded.to)
+  const zone = pluZone(workspace)
+  const shifted = comparison?.rows.some(({ entry: { values } }) => !!values.start && pluTime(values.start, zone) !== values.start)
   const count = (value: PluRow['status']) => comparison?.rows.filter(row => row.status === value).length ?? 0
   const dates = [...new Set([...comparison?.rows.map(row => row.date) ?? [], ...comparison?.extras.map(row => row.plu.date) ?? [],
     ...loaded?.journal.days.map(day => day.date) ?? []])].sort().reverse()
@@ -77,6 +79,7 @@ export function PluCompare({ workspace, close, edit, journalText }: {
       {loaded && comparison && <>
         <p className="view-zone-hint">{loaded.journal.userName && loaded.journal.userName + '. '}
           Тип роботи ITA не повертає, тому він не порівнюється. Рядки, у яких тип «Ж» або зовсім не заповнений, ITA не показує.</p>
+        {shifted && <p className="view-zone-hint">Час записів показано київський, як у PLU. Його переведено з часового поясу журналу: {zone.source}.</p>}
         {!loaded.journal.entries.length && <p className="palette-warning">ITA не повернула жодного рядка за цей період. Якщо записи в PLU є,
           перевірте, чи прив’язано ваш обліковий запис ITA до виконавця.</p>}
         {loaded.journal.skipped > 0 && <p className="palette-warning">Рядків із незрозумілою датою або часом: {loaded.journal.skipped}. У порівнянні їх немає.</p>}
