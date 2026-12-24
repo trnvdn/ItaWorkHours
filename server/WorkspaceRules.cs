@@ -280,7 +280,7 @@ internal static class WorkspaceRules
         Require(days.Distinct().Count() == days.Length, "Неробочі дні не повинні повторюватися.");
     }
 
-    private static bool IsTimeZone(string? id) =>
+    internal static bool IsTimeZone(string? id) =>
         id is { Length: > 0 and <= 128 } && (id == "UTC" || id.Contains('/')) &&
         TimeZoneInfo.TryFindSystemTimeZoneById(id, out _);
 

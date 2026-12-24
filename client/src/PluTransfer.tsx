@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { ErrorNotice, Modal } from './components'
 import { durationText, request } from './model'
-import { pluPlaces, spanMinutes, transferStates } from './plu'
+import { pluPlaces, pluTime, pluZone, spanMinutes, transferStates } from './plu'
 import { formatDateInput } from './timeInput'
 import type { Workspace } from './model'
 import type { PluDraft, PluTransfer } from './plu'
@@ -30,9 +30,10 @@ export function PluTransferDialog({ workspace, recordIds, close }: {
   const format = workspace.preferences.durationFormat
 
   const [done, setDone] = useState(false)
+  const zone = pluZone(workspace)
 
   function load() {
-    post<Plan>(path + '/plan', { recordIds, place })
+    post<Plan>(path + '/plan', { recordIds, place, timeZone: zone.source })
       .then(result => { setPlan(result); setResults(null) })
       .catch(issue => setError((issue as Error).message))
       .finally(() => setChecking(false))
@@ -66,7 +67,7 @@ export function PluTransferDialog({ workspace, recordIds, close }: {
       if (stop.current) break
       setCurrent(row.recordId)
       const draft = { ...row.draft!, place }
-      try { sent.push(await post<PluTransfer>(path, { recordId: row.recordId, version: row.version, draft, userName: plan.userName })) }
+      try { sent.push(await post<PluTransfer>(path, { recordId: row.recordId, version: row.version, draft, userName: plan.userName, timeZone: zone.source })) }
       catch (issue) { sent.push({ recordId: row.recordId, state: 'unknown', draft, message: (issue as Error).message }) }
       setResults([...sent])
       // Після незрозумілого результату решту не надсилаємо: причина може бути спільною.
@@ -79,10 +80,17 @@ export function PluTransferDialog({ workspace, recordIds, close }: {
 
   const describe = (recordId: string) => {
     const entry = workspace.records.find(row => row.id === recordId)
-    const start = String(entry?.values.start ?? ''), end = String(entry?.values.end ?? '')
+    const start = pluTime(entry?.values.start, zone), end = pluTime(entry?.values.end, zone)
     return { date: start.slice(0, 10), from: start.slice(11), to: end.slice(11), text: String(entry?.values.text ?? '') || (entry ? 'Без опису' : 'Запис видалено'),
       code: String(workspace.records.find(row => row.id === entry?.values.task)?.values.code ?? '') }
   }
+
+  // Коли пояси різні, поруч із київським часом видно й той, що в журналі.
+  const journalTime = (recordId: string) => {
+    const { start, end } = workspace.records.find(row => row.id === recordId)?.values ?? {}
+    return typeof start === 'string' && typeof end === 'string' && pluTime(start, zone) !== start ? start.slice(11) + '–' + end.slice(11) : null
+  }
+  const shifted = recordIds.some(id => journalTime(id))
 
   return <Modal title={results ? 'Результат перенесення в ITA' : 'Перенесення в ITA'} close={() => { if (!current) close(done) }} wide>
     <div className="modal-body editor-stack">
@@ -91,6 +99,7 @@ export function PluTransferDialog({ workspace, recordIds, close }: {
       {plan && !results && <>
         <p className="view-zone-hint">Нижче точний вміст рядків, які з’являться в PLU{plan.userName && ' користувача ' + plan.userName}. Тип роботи ITA візьме із задачі.
           Якщо замовлення задачі не пройде перевірку, ITA створить рядок із замовленням 8-МЗ. Виправити чи видалити рядок можна лише в ITA.</p>
+        {shifted && <p className="view-zone-hint">Час показано київський, як у PLU. Його переведено з часового поясу журналу: {zone.source}.</p>}
         <div className="plu-summary" role="status">
           <span>Буде перенесено: <strong>{chosen.length}</strong>, {durationText(spanMinutes(chosen.map(row => row.draft!)), format)}</span>
           <span>Пропущено: <strong>{skipped.length}</strong></span>
@@ -109,11 +118,12 @@ export function PluTransferDialog({ workspace, recordIds, close }: {
               onChange={event => setExcluded(list => event.target.checked ? list.filter(id => id !== recordId) : [...list, recordId])} />
               <span>{formatDateInput(draft.date)}<br />{draft.from}–{draft.to}</span></label>
             <div className="plu-main"><strong>{draft.code}</strong> <span className="plu-text">{draft.text}</span>
-              <p className="view-zone-hint">Замовлення задачі: {order}. Строки: {period ?? 'не перевірено'}.</p></div>
+              <p className="view-zone-hint">Замовлення задачі: {order}. Строки: {period ?? 'не перевірено'}.{journalTime(recordId) && ' У журналі ' + journalTime(recordId) + '.'}</p></div>
             {current === recordId ? <span className="pill amber">Надсилаю…</span> : <span />}<div />
           </article>)}</section>}
         {skipped.length > 0 && !hideSkipped && <section className="plu-day"><h3>Не буде перенесено</h3>
-          {skipped.map(row => <Row key={row.recordId} {...describe(row.recordId)} message={row.reason} state="skipped" />)}</section>}
+          {skipped.map(row => <Row key={row.recordId} {...describe(row.recordId)} message={row.reason} state="skipped">
+            {journalTime(row.recordId) && <p className="view-zone-hint">У журналі {journalTime(row.recordId)}.</p>}</Row>)}</section>}
       </>}
       {results && shown && <>
         <div className="plu-summary" role="status">

@@ -1,4 +1,6 @@
 import { wallTime } from './timeInput'
+import { convertViewTime } from './viewTimeZone'
+import type { ViewTimeZone } from './viewTimeZone'
 import type { Entity, Entry, Value, Workspace } from './model'
 
 export type PluEntry = {
@@ -73,16 +75,25 @@ export function pluJournalReady(journal?: Entity) {
     journal?.definition.fields.some(field => field.id === 'task' && field.type === 'relation' && field.targetEntityId === 'tasks'))
 }
 
+/** PLU веде київський час. Пояс самого журналу задає його подання, що переводить час у київський, інакше це пояс комп’ютера. */
+export function pluZone(workspace: Workspace): ViewTimeZone {
+  const target = 'Europe/Kyiv'
+  const views = workspace.entities.find(entity => entity.id === 'journal')?.definition.views
+  return { source: views?.find(view => view.timeZone?.target === target)?.timeZone?.source ?? Intl.DateTimeFormat().resolvedOptions().timeZone, target }
+}
+
+export const pluTime = (value: Value | undefined, zone: ViewTimeZone) => typeof value === 'string' ? convertViewTime(value, zone) ?? '' : ''
+
 type Local = Omit<PluRow, 'status' | 'notes' | 'plu'> & { start: number | null; end: number | null }
 
-function localRow(entry: Entry, tasks: Map<string, Entry>): Local {
-  const { start, end, text } = entry.values
+function localRow(entry: Entry, tasks: Map<string, Entry>, zone: ViewTimeZone): Local {
+  const { text } = entry.values
   const task = tasks.get(String(entry.values.task ?? ''))
-  const from = typeof start === 'string' ? start : ''
-  const to = typeof end === 'string' ? end : ''
+  const from = pluTime(entry.values.start, zone)
+  const to = pluTime(entry.values.end, zone)
   return {
     entry, date: (from || to).slice(0, 10), from: from.slice(11), to: to.slice(11), text: pluText(text, task),
-    code: String(task?.values.code ?? '').trim(), start: wallTime(start), end: wallTime(end),
+    code: String(task?.values.code ?? '').trim(), start: wallTime(from), end: wallTime(to),
   }
 }
 
@@ -90,7 +101,7 @@ function problems(row: Local) {
   const notes: string[] = []
   if (row.start === null || row.end === null) notes.push('Вкажіть початок і кінець.')
   else if (row.end <= row.start) notes.push('Кінець має бути пізніше за початок.')
-  else if (String(row.entry.values.start).slice(0, 10) !== String(row.entry.values.end).slice(0, 10)) notes.push('Запис переходить через північ: розділіть його за днями.')
+  else if (Math.floor(row.start / 86_400_000) !== Math.floor(row.end / 86_400_000)) notes.push('За київським часом запис переходить через північ: розділіть його за днями.')
   if (!/^[1-9]\d*$/.test(row.code)) notes.push('У задачі немає числового коду ITA.')
   if (!row.text.trim()) notes.push('Опис порожній.')
   if (length(row.text) > maxPluText) notes.push('Опис ' + (row.text === row.entry.values.text ? '' : 'разом із префіксом задачі ') + 'має ' + length(row.text) + ' символів, у PLU вміщується ' + maxPluText + '.')
@@ -104,7 +115,8 @@ function problems(row: Local) {
  */
 export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, to: string): PluComparison {
   const tasks = new Map(workspace.records.filter(row => row.entityId === 'tasks').map(row => [row.id, row]))
-  const locals = workspace.records.filter(row => row.entityId === 'journal').map(row => localRow(row, tasks))
+  const zone = pluZone(workspace)
+  const locals = workspace.records.filter(row => row.entityId === 'journal').map(row => localRow(row, tasks, zone))
     .filter(row => row.date >= from && row.date <= to)
     .sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from) || a.entry.id.localeCompare(b.entry.id))
   const free = new Set(plu)
