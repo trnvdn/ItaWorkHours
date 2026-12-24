@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CalendarDays, CircleCheck, Clock3, Database, GitCompareArrows, Menu, Plus, Search, Settings2, SlidersHorizontal, X, Zap, CircleHelp, MoveHorizontal } from 'lucide-react'
+import { CalendarDays, CircleCheck, Clock3, Database, GitCompareArrows, Menu, Plus, Search, Send, Settings2, SlidersHorizontal, X, Zap, CircleHelp, MoveHorizontal } from 'lucide-react'
 import { EntityIcon, ErrorNotice, Modal } from './components'
-import { formatDateInput } from './timeInput'
+import { formatDateInput, wallTime } from './timeInput'
 import { RecordEditor } from './RecordEditor'
 import type { Draft } from './RecordEditor'
 import { SchemaEditor } from './SchemaEditor'
@@ -38,6 +38,28 @@ const settingsHelp = {
   collapseGroups: 'Додає стрілки для згортання груп у поданнях із групуванням. Наприклад, можна сховати записи по завершеній задачі й залишити її заголовок.',
   duplicate: 'Додає кнопку копіювання у формі редагування. Наприклад, можна створити новий запис із тим самим описом і задачею та змінити його час.',
 } satisfies Record<keyof typeof preferenceLabels | 'clock' | 'appearance' | 'sidebar' | 'nonWorking', string>
+
+/** Скільки записів сервер приймає за одне перенесення. */
+const maxTransfer = 200
+
+function TransferBar({ rows, pending, format, pick, cancel, transfer }: {
+  rows: Entry[]; pending: string[]; format?: DurationFormat
+  pick: (ids: string[]) => void; cancel: () => void; transfer: (ids: string[]) => void
+}) {
+  const minutes = rows.reduce((sum, row) => {
+    const start = wallTime(row.values.start), end = wallTime(row.values.end)
+    return start === null || end === null ? sum : sum + Math.max(0, end - start) / 60_000
+  }, 0)
+  const tooMany = rows.length > maxTransfer
+  return <div className="transfer-bar" role="region" aria-label="Перенесення в ITA">
+    <span role="status">{rows.length ? <>Обрано: <strong>{rows.length}</strong>, {durationText(minutes, format)}</> : 'Позначте записи або цілі дні'}
+      {tooMany && '. За раз можна перенести не більше ' + maxTransfer + '.'}</span>
+    <button className="button ghost small" type="button" disabled={!pending.length} onClick={() => pick(pending)}>Обрати не передані: {pending.length}</button>
+    <button className="button outline small push-right" type="button" onClick={cancel}>Скасувати</button>
+    <button className="button primary small" type="button" disabled={!rows.length || tooMany} onClick={() => transfer(rows.map(row => row.id))}>
+      Переглянути й перенести{rows.length > 0 && ': ' + rows.length}</button>
+  </div>
+}
 
 function SettingsHelp({ label, text }: { label: string; text: string }) {
   const id = useId()
@@ -281,7 +303,8 @@ export default function App() {
   const [settings, setSettings] = useState(false)
   const [pluOpen, setPluOpen] = useState(false)
   const [transfers, setTransfers] = useState<PluTransfer[]>([])
-  const [transferId, setTransferId] = useState<string | null>(null)
+  const [transferIds, setTransferIds] = useState<string[] | null>(null)
+  const [picked, setPicked] = useState<string[] | null>(null)
   const [appearancePreview, setAppearancePreview] = useState<Appearance | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [peek, setPeek] = useState(false)
@@ -370,7 +393,7 @@ export default function App() {
   const filtered = workspace && entity && view
     ? selectEntries(entity, view, workspace.preferences.search ? search : '', workspace, today(instant)) : []
   const selectedEntry = filtered.find(item => item.id === selectedEntryId)
-  const dialogOpen = !!(schema || viewDraft || draft || settings || pluOpen || transferId)
+  const dialogOpen = !!(schema || viewDraft || draft || settings || pluOpen || transferIds)
   const compactWidth = workspace?.preferences.compactWidth ?? false
   useLayoutEffect(() => {
     if (dialogOpen) return
@@ -718,6 +741,8 @@ export default function App() {
               <button className="button outline small" aria-label="Налаштувати подання" onClick={() => setViewDraft({ view, existing: true })}>
                 <SlidersHorizontal size={15} /> <span>Подання</span>{activeFilters > 0 && <span className="count">{activeFilters}</span>}
               </button>
+              {pluJournalReady(entity) && <button className="button outline small" type="button" aria-pressed={!!picked}
+                onClick={() => setPicked(picked ? null : [])}><Send size={15} /> Перенести в ITA</button>}
               {pluJournalReady(entity) && <button className="button outline small" onClick={() => setPluOpen(true)}>
                 <GitCompareArrows size={15} /> Порівняти з PLU</button>}
               <button className="button outline small schema-button" onClick={() => setSchema(entity)}>
@@ -725,8 +750,13 @@ export default function App() {
               </button>
             </div>
           </div>
+          {picked && pluJournalReady(entity) && <TransferBar rows={filtered.filter(row => picked.includes(row.id))} format={workspace.preferences.durationFormat}
+            pending={filtered.filter(row => row.values.transferred !== true && !transfers.some(item => item.recordId === row.id && activeTransfer(item))).map(row => row.id)}
+            pick={setPicked} cancel={() => setPicked(null)} transfer={setTransferIds} />}
           <WorkspaceTable key={entity.id + '/' + view.id} entity={entity} view={view} workspace={workspace} entries={filtered} allCount={records.length}
-            selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable} copyRef={copyRow} copyJournal={copyJournal} transfer={pluJournalReady(entity) ? setTransferId : undefined}
+            selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable} copyRef={copyRow} copyJournal={copyJournal} 
+            transfer={pluJournalReady(entity) ? id => setTransferIds([id]) : undefined} picked={pluJournalReady(entity) ? picked : null}
+            pick={(ids, value) => setPicked(list => value ? [...new Set([...list ?? [], ...ids])] : (list ?? []).filter(id => !ids.includes(id)))}
             saveWidth={(fieldId, width) => void saveTableLayout({ viewKey: entity.id + '/' + view.id, fieldId, width })}
             create={() => create()} edit={edit} saveInline={async (values, entry) => {
               const saved = await saveEntry(entity, values, entry)
@@ -756,7 +786,7 @@ export default function App() {
       transfers={transfers} refresh={() => void refreshTransfers()} />}
     {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)} createTask={saveEntry} journalText={journalText}
       linked={transfers.find(row => row.recordId === draft.entry?.id && activeTransfer(row))}
-      transfer={pluJournalReady(draft.entity) ? id => { setDraft(null); setTransferId(id) } : undefined}
+      transfer={pluJournalReady(draft.entity) ? id => { setDraft(null); setTransferIds([id]) } : undefined}
       save={async values => {
         const saved = await saveEntry(draft.entity, values, draft.entry)
         if (!draft.entry && draft.entity.id !== entity.id) {
@@ -781,7 +811,8 @@ export default function App() {
         setDraft(null)
         setNotice(deleted.size > 1 ? 'Видалено записів: ' + deleted.size : 'Запис видалено')
       }} />}
-    {transferId && <PluTransferDialog workspace={workspace} transfers={transfers} recordIds={[transferId]} close={() => setTransferId(null)}
+    {transferIds && <PluTransferDialog workspace={workspace} transfers={transfers} recordIds={transferIds}
+      close={done => { setTransferIds(null); if (done) setPicked(null) }}
       refresh={() => void refreshTransfers()} />}
     {settings && <PreferencesDialog preferences={workspace.preferences} previewAppearance={setAppearancePreview} close={() => {
       setAppearancePreview(null)

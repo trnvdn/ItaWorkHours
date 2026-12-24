@@ -15,7 +15,7 @@ const post = <T,>(url: string, body: unknown = {}) => request<T>(url, 'POST', bo
 const stopped = 'Перенесення зупинено раніше, до цього запису черга не дійшла.'
 
 export function PluTransferDialog({ workspace, transfers, recordIds, close, refresh }: {
-  workspace: Workspace; transfers: PluTransfer[]; recordIds: string[]; close: () => void; refresh: () => void
+  workspace: Workspace; transfers: PluTransfer[]; recordIds: string[]; close: (done: boolean) => void; refresh: () => void
 }) {
   const [plan, setPlan] = useState<Plan | null>(null)
   const [place, setPlace] = useState<string>('Д')
@@ -93,7 +93,7 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
       code: String(workspace.records.find(row => row.id === entry?.values.task)?.values.code ?? '') }
   }
 
-  return <Modal title={results ? 'Результат перенесення в ITA' : 'Перенесення в ITA'} close={() => { if (!current) close() }} wide>
+  return <Modal title={results ? 'Результат перенесення в ITA' : 'Перенесення в ITA'} close={() => { if (!current) close(!!results) }} wide>
     <div className="modal-body editor-stack">
       <ErrorNotice error={error} />
       {!plan && !error && <p className="muted" role="status">Перевіряю записи в журналі та PLU…</p>}
@@ -142,7 +142,7 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
     <footer className="modal-footer">
       {current && chosen.length > 1 && <button className="button outline footer-tools" type="button" disabled={stopping}
         onClick={() => { stop.current = true; setStopping(true) }}>{stopping ? 'Зупиняю після поточного…' : 'Зупинити після поточного'}</button>}
-      <button className="button outline" type="button" disabled={!!current} onClick={close}>{results ? 'Закрити' : 'Скасувати'}</button>
+      <button className="button outline" type="button" disabled={!!current} onClick={() => close(!!results)}>{results ? 'Закрити' : 'Скасувати'}</button>
       {plan && !results && <button className="button primary" type="button" disabled={!!current || !chosen.length || onlyOne} onClick={() => void run()}>
         {current ? 'Переношу…' : 'Перенести в ITA: ' + chosen.length}</button>}
     </footer>

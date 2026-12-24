@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Send, Trash2, Zap } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
-import { displayValue, durationText, entryValue, getValue, isBlank, unavailableHint } from './model'
+import { displayValue, durationText, entryTitle, entryValue, getValue, isBlank, unavailableHint } from './model'
 import { appearancePalette, defaultAppearance } from './appearance'
 import { columnAttrs } from './columnStyle'
 import type { Entity, Entry, Field, SmartButton, Value, Values, View, Workspace } from './model'
@@ -64,7 +64,13 @@ function CopyCodeButton({ code, copy }: { code: Value; copy: (code: Value) => Pr
     }}>{done ? <Check size={13} /> : <Copy size={13} />}</button>
 }
 
-export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef, copyRef, copyJournal, transfer }: {
+function GroupPick({ label, ids, picked, pick }: { label: string; ids: string[]; picked: string[]; pick: (ids: string[], value: boolean) => void }) {
+  const count = ids.filter(id => picked.includes(id)).length
+  return <input type="checkbox" checked={count === ids.length} aria-label={'Обрати для перенесення всю групу: ' + label}
+    ref={input => { if (input) input.indeterminate = count > 0 && count < ids.length }} onChange={event => pick(ids, event.target.checked)} />
+}
+
+export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef, copyRef, copyJournal, transfer, picked, pick }: {
   entity: Entity; view: View; workspace: Workspace; entries: Entry[]; allCount: number
   create: () => void; edit: (entry: Entry, confirmDelete?: boolean) => void; runButton: (entry: Entry, button: SmartButton) => void; busy: boolean
   saveInline: (values: Values, entry?: Entry) => Promise<Entry>
@@ -72,6 +78,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
   selectedEntryId: string | null; selectEntry: (id: string | null) => void
   tableRef: Ref<HTMLTableElement>; copyRef: Ref<(entry: Entry) => void>
   copyJournal: (entry: Entry) => Promise<void>; transfer?: (id: string) => void
+  picked: string[] | null; pick: (ids: string[], value: boolean) => void
 }) {
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [menu, setMenu] = useState<{ id: string; x: number; top: number; bottom: number } | null>(null)
@@ -193,18 +200,21 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
   function renderRow(entry: Entry) {
     const actions = workspace.preferences.buttons ? entity.definition.buttons : []
     const selected = activeEntryId === entry.id
+    const control = 'button, a, input, label'
     return <Fragment key={entry.id}><tr data-record-row data-selected={selected || undefined} aria-current={selected || undefined}
       tabIndex={selected ? 0 : -1}
       onFocus={() => selectEntry(entry.id)}
       onDoubleClick={event => {
-        if (event.target instanceof Element && !event.target.closest('button, a, .row-menu')) edit(entry)
+        if (event.target instanceof Element && !event.target.closest(control + ', .row-menu')) edit(entry)
       }}
       onClick={event => {
         selectEntry(entry.id)
-        if (event.target instanceof Element && !event.target.closest('button, a')) event.currentTarget.focus()
+        if (event.target instanceof Element && !event.target.closest(control)) event.currentTarget.focus()
       }}>
-      {columns.map(field => <td key={field.id} data-type={field.type} data-label={field.name}
+      {columns.map((field, index) => <td key={field.id} data-type={field.type} data-label={field.name}
       data-title={field.id === entity.definition.titleFieldId || undefined} {...columnAttrs(view.columnStyles?.[field.id], 'cell', surface)}>
+      {index === 0 && picked && <label className="row-pick"><input type="checkbox" checked={picked.includes(entry.id)}
+        aria-label={'Обрати для перенесення: ' + entryTitle(entry, workspace)} onChange={event => pick([entry.id], event.target.checked)} /></label>}
       <Cell field={field} entry={entry} entity={entity} workspace={workspace} edit={edit} timeZone={view.timeZone} copyCode={copyTaskCode} />
     </td>)}
       <td className="row-tools">
@@ -276,6 +286,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
           return <tbody key={key}>
             {groupField && <tr className="group-row"><th scope="rowgroup" colSpan={columns.length + 1}>
               <div className="group-label">
+                {picked && <GroupPick label={group.label} ids={group.rows.map(row => row.id)} picked={picked} pick={pick} />}
                 {collapseEnabled && <button className="button icon ghost" aria-expanded={!closed}
                   aria-label={(closed ? 'Розгорнути ' : 'Згорнути ') + group.label} onClick={() => {
                     if (!closed && group.rows.some(row => row.id === selectedEntryId)) selectEntry(null)
