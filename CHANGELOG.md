@@ -1,5 +1,25 @@
 # Зміни ITA WorkHours
 
+## [0.4.0](https://github.com/trnvdn/ItaWorkHours/compare/v0.3.3...v0.4.0) (2026-12-24)
+
+
+### Нові можливості
+
+* **copy:** налаштовуване поле копіювання для рядка (Ctrl+C) і картки ([cb85e63](https://github.com/trnvdn/ItaWorkHours/commit/cb85e630d3c3e34ad4fd9251ce88250ee42f2216))
+* **record-editor:** кнопки копіювання номера й опису задачі в картці запису ([71cb462](https://github.com/trnvdn/ItaWorkHours/commit/71cb4622afb1672af0896aed331ddb1afb282d8d))
+* **record-editor:** окрема іконка для копіювання опису задачі ([0496638](https://github.com/trnvdn/ItaWorkHours/commit/0496638150845a4b407869f2c4c0ad2ec539ea08))
+* **stats:** власні вирази в показниках статистики ([a20afbc](https://github.com/trnvdn/ItaWorkHours/commit/a20afbc31abe2edb3e36bb87fb29cd8b864902f2))
+* автоматично підставляти префікс для PLU під час копіювання ([ee55f72](https://github.com/trnvdn/ItaWorkHours/commit/ee55f72c1b7865bb58d6653dd2286e7c65b29d09))
+* брати префікс для PLU з найменування для журналу в ITA ([ce0fa28](https://github.com/trnvdn/ItaWorkHours/commit/ce0fa2809c68f8b82fe2ac0cb41b2c6fc4d9e926))
+* додавати посилання на звернення до опису під час копіювання ([c04eb20](https://github.com/trnvdn/ItaWorkHours/commit/c04eb203548d6376ce459cb8124ad3a04409be71))
+* зберігати префікс для PLU в задачі ([1566103](https://github.com/trnvdn/ItaWorkHours/commit/1566103a6ea50a1df01eb459431dad124698fc77))
+* порівнювати журнал із PLU і вибирати задачі з ITA ([23122b2](https://github.com/trnvdn/ItaWorkHours/commit/23122b24711b7da79188fec34226adb56fd3141d)), closes [#52](https://github.com/trnvdn/ItaWorkHours/issues/52)
+
+
+### Виправлення
+
+* повідомляти, коли даних СКД немає або їх не розпізнано ([3584cf2](https://github.com/trnvdn/ItaWorkHours/commit/3584cf22e1965699741bfce2f13db570a8a2d1b3))
+
 ## [0.3.3](https://github.com/trnvdn/ItaWorkHours/compare/v0.3.2...v0.3.3) (2026-12-16)
 
 
