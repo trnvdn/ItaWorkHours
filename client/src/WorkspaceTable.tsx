@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Send, Trash2, Zap } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
 import { displayValue, durationText, entryValue, getValue, isBlank, unavailableHint } from './model'
@@ -64,14 +64,14 @@ function CopyCodeButton({ code, copy }: { code: Value; copy: (code: Value) => Pr
     }}>{done ? <Check size={13} /> : <Copy size={13} />}</button>
 }
 
-export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef, copyRef, copyJournal }: {
+export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef, copyRef, copyJournal, transfer }: {
   entity: Entity; view: View; workspace: Workspace; entries: Entry[]; allCount: number
   create: () => void; edit: (entry: Entry, confirmDelete?: boolean) => void; runButton: (entry: Entry, button: SmartButton) => void; busy: boolean
   saveInline: (values: Values, entry?: Entry) => Promise<Entry>
   saveWidth: (fieldId: string, width: number) => void
   selectedEntryId: string | null; selectEntry: (id: string | null) => void
   tableRef: Ref<HTMLTableElement>; copyRef: Ref<(entry: Entry) => void>
-  copyJournal: (entry: Entry) => Promise<void>
+  copyJournal: (entry: Entry) => Promise<void>; transfer?: (id: string) => void
 }) {
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [menu, setMenu] = useState<{ id: string; x: number; top: number; bottom: number } | null>(null)
@@ -218,7 +218,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
         {menu?.id === entry.id && createPortal(<>
           <button className="menu-scrim" aria-label="Закрити меню" onClick={() => setMenu(null)} onWheel={() => setMenu(null)} />
           <div className="row-menu" onKeyDown={event => { if (event.key === 'Escape') setMenu(null) }}
-            style={{ right: Math.max(8, innerWidth - menu.x), ...(innerHeight - menu.bottom < 225
+            style={{ right: Math.max(8, innerWidth - menu.x), ...(innerHeight - menu.bottom < 260
               ? { bottom: innerHeight - menu.top + 2 } : { top: menu.bottom + 2 }) }}>
             <button onClick={() => { setMenu(null); edit(entry) }}>Редагувати</button>
             {entity.id === 'tasks' && entry.values.code != null && <button onClick={() => {
@@ -228,6 +228,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
               setMenu(null); void copy(entry.values.description, 'Опис задачі скопійовано')
             }}><Copy size={14} /> Копіювати опис задачі</button>}
             {copyField && <button onClick={() => { setMenu(null); copyConfigured(entry) }}><Copy size={14} /> Копіювати: {copyField.name}</button>}
+            {transfer && <button onClick={() => { setMenu(null); transfer(entry.id) }}><Send size={14} /> Перенести в ITA</button>}
             {actions.map(button => <button key={button.id} disabled={busy} onClick={() => { setMenu(null); runButton(entry, button) }}>
               <Zap size={14} /> {button.name}</button>)}
             <button className="danger" onClick={() => { setMenu(null); edit(entry, true) }}><Trash2 size={14} /> Видалити</button>
