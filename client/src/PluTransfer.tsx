@@ -7,8 +7,8 @@ import { formatDateInput } from './timeInput'
 import type { Workspace } from './model'
 import type { PluDraft, PluEntry, PluTransfer } from './plu'
 
-type PlanRow = { recordId: string; version: number; draft?: PluDraft | null; order?: string | null; reason?: string | null }
-type Plan = { userName: string; rows: PlanRow[]; conditionsUnknown?: boolean }
+type PlanRow = { recordId: string; version: number; draft?: PluDraft | null; order?: string | null; period?: string | null; reason?: string | null }
+type Plan = { userName: string; rows: PlanRow[] }
 
 const path = '/ita/plu/transfers'
 const post = <T,>(url: string, body: unknown = {}) => request<T>(url, 'POST', body, undefined, { 'X-Ita-Settings': '1' })
@@ -42,6 +42,10 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
   // Доки користувач не звірив в ITA перший рядок, переносимо по одному.
   const trialDone = transfers.some(row => row.checkedAt)
   const onlyOne = !trialDone && chosen.length > 1
+  const periodUnknown = [...new Set(chosen.filter(row => !row.period).map(row => row.draft!.code))]
+  const checkedTasks = new Set(transfers.filter(row => row.checkedAt).map(row => row.draft?.code))
+  const firstOfTask = new Map(chosen.toReversed().map(row => [row.draft!.code, row.recordId]))
+  const repeated = chosen.filter(row => !checkedTasks.has(row.draft!.code) && firstOfTask.get(row.draft!.code) !== row.recordId)
   const latest = results?.map(row => transfers.find(item => item.id === row.id) ?? row)
   const shown = latest?.filter(row => !hideSkipped || row.state !== 'skipped')
   const count = (...states: PluTransfer['state'][]) => latest?.filter(row => states.includes(row.state)).length ?? 0
@@ -107,16 +111,20 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
             {Object.entries(pluPlaces).map(([id, name]) => <option key={id} value={id}>{id} · {name}</option>)}</select></label>
           {skipped.length > 0 && <HideSkipped count={skipped.length} hidden={hideSkipped} change={setHideSkipped} />}
         </div>
-        {plan.conditionsUnknown && ready.length > 0 && <p className="palette-warning">ITA не повернула строків і умов задачі, тому застосунок їх не перевірив. Якщо дата запису поза строками задачі, рядок отримає замовлення 8-МЗ.</p>}
+        {periodUnknown.length > 0 && <p className="palette-warning">Строки задач не вдалося перевірити: {periodUnknown.join(', ')}. Якщо дата запису поза ними, рядок отримає замовлення 8-МЗ.</p>}
+        {!onlyOne && !current && repeated.length > 0 && <div className="palette-warning">За {new Set(repeated.map(row => row.draft!.code)).size > 1 ? 'цими задачами' : 'цією задачею'} ще
+          немає перевірених рядків: {[...new Set(repeated.map(row => row.draft!.code))].join(', ')}. Прив’язки до проєкту й бюджету звідси не видно, тож безпечніше спершу перенести по одному запису.
+          <div className="plu-buttons"><button className="button outline small" type="button"
+            onClick={() => setExcluded(list => [...list, ...repeated.map(row => row.recordId)])}>Залишити по одному на задачу</button></div></div>}
         {onlyOne && <p className="palette-warning">Перший запис перенесіть окремо: залиште позначеним один, звірте його в ITA й натисніть «Перевірено». Після цього можна переносити кілька разом.</p>}
         {ready.length > 0 && <section className="plu-day"><h3>Буде перенесено</h3>
-          {ready.map(({ recordId, draft, order }) => draft && <article className="plu-row" key={recordId}>
+          {ready.map(({ recordId, draft, order, period }) => draft && <article className="plu-row" key={recordId}>
             <label className="plu-time plu-pick"><input type="checkbox" disabled={!!current} checked={!excluded.includes(recordId)}
               aria-label={'Перенести ' + formatDateInput(draft.date) + ' ' + draft.from + ' ' + draft.code}
               onChange={event => setExcluded(list => event.target.checked ? list.filter(id => id !== recordId) : [...list, recordId])} />
               <span>{formatDateInput(draft.date)}<br />{draft.from}–{draft.to}</span></label>
             <div className="plu-main"><strong>{draft.code}</strong> <span className="plu-text">{draft.text}</span>
-              <p className="view-zone-hint">Замовлення задачі: {order}</p></div>
+              <p className="view-zone-hint">Замовлення задачі: {order}. Строки: {period ?? 'не перевірено'}.</p></div>
             {current === recordId ? <span className="pill amber">Надсилаю…</span> : <span />}<div />
           </article>)}</section>}
         {skipped.length > 0 && !hideSkipped && <section className="plu-day"><h3>Не буде перенесено</h3>
