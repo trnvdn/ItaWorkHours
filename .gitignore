@@ -23,3 +23,5 @@ server/wwwroot/
 !.env.example
 ita-credentials.bin*
 desktop-close-mode
+.agents/skills/*
+!.agents/skills/hallmark/
