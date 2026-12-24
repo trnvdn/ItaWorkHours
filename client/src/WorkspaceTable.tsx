@@ -3,7 +3,6 @@ import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Trash2, Zap } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
-import { pluText } from './plu'
 import { EntityIcon, ErrorNotice, ValueInput } from './components'
 import { displayValue, durationText, entryValue, getValue, isBlank, unavailableHint } from './model'
 import { appearancePalette, defaultAppearance } from './appearance'
@@ -65,13 +64,14 @@ function CopyCodeButton({ code, copy }: { code: Value; copy: (code: Value) => Pr
     }}>{done ? <Check size={13} /> : <Copy size={13} />}</button>
 }
 
-export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef, copyRef }: {
+export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef, copyRef, copyJournal }: {
   entity: Entity; view: View; workspace: Workspace; entries: Entry[]; allCount: number
   create: () => void; edit: (entry: Entry, confirmDelete?: boolean) => void; runButton: (entry: Entry, button: SmartButton) => void; busy: boolean
   saveInline: (values: Values, entry?: Entry) => Promise<Entry>
   saveWidth: (fieldId: string, width: number) => void
   selectedEntryId: string | null; selectEntry: (id: string | null) => void
   tableRef: Ref<HTMLTableElement>; copyRef: Ref<(entry: Entry) => void>
+  copyJournal: (entry: Entry) => Promise<void>
 }) {
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [menu, setMenu] = useState<{ id: string; x: number; top: number; bottom: number } | null>(null)
@@ -140,9 +140,8 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
     if (!copyField) return
     const value = entryValue(copyField, entry, workspace)
     if (isBlank(value)) setClipboardStatus('Поле порожнє')
-    else void copy(entity.id === 'journal' && copyField.id === 'text'
-      ? pluText(value, workspace.records.find(record => record.id === entry.values.task))
-      : displayValue(copyField, value, workspace, view.timeZone), 'Скопійовано: ' + copyField.name)
+    else if (entity.id === 'journal' && copyField.id === 'text') void copyJournal(entry)
+    else void copy(displayValue(copyField, value, workspace, view.timeZone), 'Скопійовано: ' + copyField.name)
   }
   useImperativeHandle(copyRef, () => copyConfigured)
 

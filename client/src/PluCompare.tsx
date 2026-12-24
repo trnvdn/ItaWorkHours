@@ -6,7 +6,7 @@ import { durationText, request, today } from './model'
 import { comparePlu, pluStatuses, spanMinutes } from './plu'
 import { formatDateInput } from './timeInput'
 import type { Entry, Workspace } from './model'
-import type { PluExtra, PluJournal, PluRow } from './plu'
+import type { JournalText, PluExtra, PluJournal, PluRow } from './plu'
 
 function weekStart(date: string) {
   const day = new Date(date + 'T00:00:00Z')
@@ -14,8 +14,8 @@ function weekStart(date: string) {
   return day.toISOString().slice(0, 10)
 }
 
-export function PluCompare({ workspace, close, edit }: {
-  workspace: Workspace; close: () => void; edit: (entry: Entry) => void
+export function PluCompare({ workspace, close, edit, journalText }: {
+  workspace: Workspace; close: () => void; edit: (entry: Entry) => void; journalText: JournalText
 }) {
   const [period, setPeriod] = useState(() => ({ from: weekStart(today()), to: today() }))
   const [loaded, setLoaded] = useState<{ from: string; to: string; journal: PluJournal } | null>(null)
@@ -52,7 +52,11 @@ export function PluCompare({ workspace, close, edit }: {
   const dates = [...new Set([...comparison?.rows.map(row => row.date) ?? [], ...comparison?.extras.map(row => row.plu.date) ?? [],
     ...loaded?.journal.days.map(day => day.date) ?? []])].sort().reverse()
 
-  async function copy(text: string) { setStatus(await copyText(text) ? 'Опис скопійовано' : 'Не вдалося скопіювати') }
+  async function copy({ values }: Entry) {
+    const prepared = journalText(values.text, values.task)
+    setStatus(await copyText(prepared.then(result => result.text)) ? 'Опис скопійовано' : 'Не вдалося скопіювати')
+    setError((await prepared).warning ?? '')
+  }
 
   return <Modal title="Порівняння з PLU" close={close} wide>
     <div className="modal-body editor-stack">
@@ -103,7 +107,7 @@ export function PluCompare({ workspace, close, edit }: {
   </Modal>
 }
 
-function LocalRow({ row, edit, copy }: { row: PluRow; edit: (entry: Entry) => void; copy: (text: string) => Promise<void> }) {
+function LocalRow({ row, edit, copy }: { row: PluRow; edit: (entry: Entry) => void; copy: (entry: Entry) => Promise<void> }) {
   const { label, tone } = pluStatuses[row.status]
   return <article className="plu-row">
     <div className="plu-time">{row.from || '—'}–{row.to || '—'}</div>
@@ -113,7 +117,7 @@ function LocalRow({ row, edit, copy }: { row: PluRow; edit: (entry: Entry) => vo
     <span className={'pill ' + tone}>{label}</span>
     <div className="plu-actions">
       {row.text.trim() && row.status !== 'match' && <button className="button icon ghost" type="button" title="Копіювати опис" aria-label={'Копіювати опис: ' + row.from + ' ' + row.code}
-        onClick={() => void copy(row.text)}><Copy size={15} /></button>}
+        onClick={() => void copy(row.entry)}><Copy size={15} /></button>}
       <button className="button icon ghost" type="button" title="Відкрити запис" aria-label={'Відкрити запис: ' + row.from + ' ' + row.code}
         onClick={() => edit(row.entry)}><Pencil size={15} /></button>
     </div>
