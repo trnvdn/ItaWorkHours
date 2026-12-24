@@ -177,15 +177,22 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         }
         if (row.State is PluTransferRow.Created or PluTransferRow.Unverified)
         {
-            var (entries, skipped) = await Day(row);
-            if (skipped > 0 || entries.Any(entry => entry.Id == row.PluId))
-                throw new WorkspaceException("Рядок досі видно в PLU. Спершу видаліть його в ITA.", 409);
+            // Рядок могли перенести на інший день, тому дивимося ширше за день запису.
+            var (entries, skipped) = await Around(row, PluClient.MaxDays / 2);
+            if (skipped > 0) throw new WorkspaceException("ITA повернула рядки, які не вдалося прочитати. Перевірити, чи видалено рядок, неможливо.", 502);
+            if (entries.FirstOrDefault(entry => entry.Id == row.PluId) is { } found)
+                throw new WorkspaceException($"Рядок №{found.Id} досі є в PLU: {found.Date}, {found.From}–{found.To}. Спершу видаліть його в ITA.", 409);
         }
         else if (row.State != PluTransferRow.Unknown) throw new WorkspaceException("Цей запис уже можна перенести знову.");
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        // Позначку ставив застосунок разом із прив’язкою, тож і знімає її разом із нею.
+        if (row.PluId is not null) await Mark(row.RecordId, false, null);
         row.State = PluTransferRow.Dismissed;
-        row.Message = row.PluId is null ? "Ви підтвердили, що рядка в ITA немає." : $"Рядка №{row.PluId} у PLU більше немає, прив’язку знято.";
+        row.Message = row.PluId is null ? "Ви підтвердили, що рядка в ITA немає." : $"Рядок №{row.PluId} видалено з PLU, запис можна перенести знову.";
         row.PluId = null;
-        await Save();
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        WorkspaceChanges.Notify(db);
         return ToDto(row);
     });
 
@@ -374,10 +381,12 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
             entry.To == draft.To && entry.Code == draft.Code && Normalize(entry.Text) == Normalize(draft.Text)).ToArray();
     }
 
-    private async Task<(PluEntry[] Entries, int Skipped)> Day(PluTransferRow row)
+    private Task<(PluEntry[] Entries, int Skipped)> Day(PluTransferRow row) => Around(row, 0);
+
+    private async Task<(PluEntry[] Entries, int Skipped)> Around(PluTransferRow row, int days)
     {
         var day = Date(WorkspaceJson.Read<PluDraft>(row.Draft!).Date);
-        var (entries, skipped, userName) = await plu.Entries(day, day, CancellationToken.None);
+        var (entries, skipped, userName) = await plu.Entries(day.AddDays(-days), day.AddDays(days), CancellationToken.None);
         if (userName != row.Account) throw new WorkspaceException("Цей запис перенесено під іншим обліковим записом ITA.", 409);
         return (entries, skipped);
     }
@@ -387,19 +396,24 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
         (attempt.PluId, attempt.State, attempt.Message) = (pluId, state, message);
-        var record = await db.Records.FindAsync(attempt.RecordId);
-        if (record is not null) await db.Entry(record).ReloadAsync();
-        var definition = (await db.Entities.AsNoTracking().SingleAsync(entity => entity.Id == "journal")).ToDto().Definition;
-        if (record is not null && record.Version == version && definition.Fields.Any(field => field is { Id: "transferred", Type: "boolean" }))
-        {
-            var values = record.ToDto().Values;
-            values["transferred"] = WorkspaceJson.Element(true);
-            record.Values = WorkspaceJson.Write(values);
-            record.Version++;
-        }
+        await Mark(attempt.RecordId, true, version);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         WorkspaceChanges.Notify(db);
+    }
+
+    private async Task Mark(string recordId, bool transferred, int? version)
+    {
+        var record = await db.Records.FindAsync(recordId);
+        if (record is null) return;
+        await db.Entry(record).ReloadAsync();
+        var definition = (await db.Entities.AsNoTracking().SingleAsync(entity => entity.Id == "journal")).ToDto().Definition;
+        var values = record.ToDto().Values;
+        if ((version is not null && record.Version != version) || !definition.Fields.Any(field => field is { Id: "transferred", Type: "boolean" }) ||
+            values.GetValueOrDefault("transferred").ValueKind == JsonValueKind.True == transferred) return;
+        values["transferred"] = WorkspaceJson.Element(transferred);
+        record.Values = WorkspaceJson.Write(values);
+        record.Version++;
     }
 
     private async Task<PluTransferDto> Add(string batchId, string recordId, string account, PluDraft? draft, string state, string message)

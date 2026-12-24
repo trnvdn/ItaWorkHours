@@ -150,6 +150,31 @@ public sealed class PluTransferTests : IAsyncLifetime
         Assert.Equal(PluTransferRow.Dismissed, (await Service().Resolve(result.Id, null)).State);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Row_deleted_in_ita_can_be_transferred_again(bool stillMarked)
+    {
+        await Entry("a");
+        var first = await Transfer("a");
+        if (!stillMarked) await Change("a", "transferred", false);
+        Assert.Contains("Уже перенесено", (await Plan("a")).Rows[0].Reason);
+
+        // Рядок лише перенесли на інший день: дозволити повтор означало б дубль.
+        var index = ita.Rows.FindIndex(row => row.Id == first.PluId);
+        ita.Rows[index] = ita.Rows[index] with { Date = "2026-12-29" };
+        Assert.Contains("досі є в PLU: 2026-12-29", (await Assert.ThrowsAsync<WorkspaceException>(() => Service().Resolve(first.Id, null))).Message);
+        Assert.Contains("Уже перенесено", (await Plan("a")).Rows[0].Reason);
+
+        ita.Rows.RemoveAt(index);
+        Assert.Equal(PluTransferRow.Dismissed, (await Service().Resolve(first.Id, null)).State);
+        Assert.False(await Transferred("a"));
+        var second = await Transfer("a");
+        Assert.Equal(PluTransferRow.Created, second.State);
+        Assert.NotEqual(first.PluId, second.PluId);
+        Assert.Equal(2, ita.Adds.Count);
+    }
+
     [Fact]
     public async Task Failed_reading_after_creation_does_not_lose_the_number()
     {
@@ -329,7 +354,7 @@ public sealed class PluTransferTests : IAsyncLifetime
         await db.SaveChangesAsync();
     }
 
-    private async Task Change(string id, string field, string value)
+    private async Task Change<T>(string id, string field, T value)
     {
         await using var db = Db();
         var row = (await db.Records.FindAsync(id))!;
