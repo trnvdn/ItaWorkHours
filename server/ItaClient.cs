@@ -40,7 +40,8 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
                 // коли в найменуванні для журналу його немає.
                 result.TaskType is 2 or 4 or 5 or 6
                     ? $"Відповідь на Online-звернення https://support.it-enterprise.com/TaskDetails.aspx?TaskCode={code.ToString(CultureInfo.InvariantCulture)} ;"
-                    : "");
+                    : "",
+                result.TaskType ?? 0, result.Status?.Trim() ?? "", result.Plu);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -101,10 +102,16 @@ internal sealed class ItaClient(IHttpClientFactory factory, Func<ItaCredentials>
 
     public void Dispose() => session.Dispose();
 
-    private sealed record TaskResponse(int Code, string? Type, int? TaskType, string? Title, string? BodyHtml, string? WorkLogName);
+    private sealed record TaskResponse(int Code, string? Type, int? TaskType, string? Title, string? BodyHtml, string? WorkLogName,
+        string? Status, PluConditions? Plu);
 }
 
-internal sealed record ItaTask(string Code, string Title, string Description, string Url, string WorkLogName, string OwnPluPrefix);
+internal sealed record ItaTask(string Code, string Title, string Description, string Url, string WorkLogName, string OwnPluPrefix,
+    int TaskType, string Status, PluConditions? Plu);
+
+/// <summary>Умови, за яких ITA приймає час за задачею. Дати — yyyy-MM-dd, порожня дата не обмежує.</summary>
+internal sealed record PluConditions(string? PlannedFrom, string? PlannedTo, string? OrderFrom, string? OrderTo, string? OrderStatus,
+    bool ProjectRequired, bool HasProject, bool SourceMissing);
 
 internal static class ItaApi
 {

@@ -30,7 +30,7 @@ public sealed class PluTransferRow
 }
 
 internal sealed record PluPlanRow(string RecordId, int Version, PluDraft? Draft, string? Order, string? Reason);
-internal sealed record PluPlan(string UserName, PluPlanRow[] Rows);
+internal sealed record PluPlan(string UserName, PluPlanRow[] Rows, bool ConditionsUnknown = false);
 internal sealed record PluTransferDto(string Id, string BatchId, string RecordId, string State, PluDraft? Draft, long? PluId,
     string? Message, DateTime CreatedAt, DateTime? CheckedAt);
 internal sealed record PluPlanInput(string[]? RecordIds, string? Place);
@@ -43,7 +43,7 @@ internal sealed record PluResolveInput(long? PluId);
 internal sealed class PluTransferGate
 {
     public SemaphoreSlim Sending { get; } = new(1, 1);
-    public ConcurrentDictionary<int, (string Prefix, DateTime At)> Prefixes { get; } = new();
+    public ConcurrentDictionary<int, (ItaTask Task, DateTime At)> Tasks { get; } = new();
     public ConcurrentDictionary<int, (string? Order, DateTime At)> Orders { get; } = new();
     public ConcurrentDictionary<string, bool> Accounts { get; } = new();
 }
@@ -230,6 +230,7 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         var reasons = new Dictionary<string, string>();
         var drafts = new Dictionary<string, PluDraft>();
         var orders = new Dictionary<string, string?>();
+        var conditionsUnknown = false;
         foreach (var row in selected)
         {
             var task = tasks.GetValueOrDefault(row.Text("task"));
@@ -237,12 +238,15 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
             var code = int.Parse(Value(task!, "code"), NumberStyles.None, CultureInfo.InvariantCulture);
             try
             {
-                var text = Compose(row.Text("text"), await Prefix(task!, code, row.Text("text"), cancellationToken));
+                var found = await Find(code, cancellationToken);
+                conditionsUnknown |= found.Plu is null;
+                var text = Compose(row.Text("text"), Prefix(task!, found, row.Text("text")));
                 var length = text.ReplaceLineEndings("\r\n").Length;
                 if (length > MaxText) reasons[row.Record.Id] = $"Опис разом із префіксом має {length} символів, у PLU вміщується {MaxText}.";
+                else if (TaskReason(found, row.Date) is { } refused) reasons[row.Record.Id] = refused;
                 else drafts[row.Record.Id] = new(row.Date, row.From, row.To, code, text, place!);
             }
-            catch (WorkspaceException error) { reasons[row.Record.Id] = "Не вдалося перевірити префікс задачі. " + error.Message; }
+            catch (WorkspaceException error) { reasons[row.Record.Id] = "Не вдалося перевірити задачу в ITA. " + error.Message; }
         }
         foreach (var (id, draft) in drafts)
         {
@@ -277,7 +281,7 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
                 if (PluReason(draft, entries) is { } reason) reasons.TryAdd(id, reason);
         }
         return (new(userName, selected.Select(row => new PluPlanRow(row.Record.Id, row.Record.Version,
-            drafts.GetValueOrDefault(row.Record.Id), orders.GetValueOrDefault(row.Record.Id), reasons.GetValueOrDefault(row.Record.Id))).ToArray()), entries);
+            drafts.GetValueOrDefault(row.Record.Id), orders.GetValueOrDefault(row.Record.Id), reasons.GetValueOrDefault(row.Record.Id))).ToArray(), conditionsUnknown), entries);
     }
 
     private static string? LocalReason(Local row, RecordDto? task, PluTransferRow? transfer, IEnumerable<Local> journal)
@@ -327,15 +331,44 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         _ => null
     };
 
-    private async Task<string> Prefix(RecordDto task, int code, string text, CancellationToken cancellationToken)
+    private async Task<ItaTask> Find(int code, CancellationToken cancellationToken)
+    {
+        if (gate.Tasks.TryGetValue(code, out var known) && DateTime.UtcNow - known.At < TimeSpan.FromMinutes(2)) return known.Task;
+        var found = await ita.Find(code, cancellationToken) ?? throw new WorkspaceException("Задачу не знайдено або доступ відсутній.", 404);
+        gate.Tasks[code] = (found, DateTime.UtcNow);
+        return found;
+    }
+
+    /// <summary>
+    /// Перевірки, які ITA робить сама, але через API замість відмови мовчки ставить 8-МЗ.
+    /// Ліміти часу, бюджет і персональне закриття періоду звідси не видно.
+    /// </summary>
+    private static string? TaskReason(ItaTask task, string date)
+    {
+        if (task.Status == "X") return "Задачу виключено під час перепланування: ITA не прийме за нею час.";
+        if (task is { Status: "C", TaskType: 2 or 4 or 5 or 6 }) return "Звернення закрито замовником: ITA не прийме за ним час.";
+        if (task.Plu is not { } plu) return null;
+        // Строки задачі діють, лише коли заповнені обидва; строки замовлення — кожен окремо.
+        if (plu is { PlannedFrom: { } from, PlannedTo: { } to } && Outside(date, from, to))
+            return $"Задачу заплановано на {Shown(from)}–{Shown(to)}: запис за {Shown(date)} ITA не прийме. Змініть строки задачі в ITA.";
+        if (Outside(date, plu.OrderFrom, plu.OrderTo))
+            return $"Замовлення задачі не діє на {Shown(date)}. Змініть замовлення або його строки в ITA.";
+        if (plu.OrderStatus is "В" or "О" or "Р")
+            return "Замовлення задачі " + plu.OrderStatus switch { "В" => "виконано", "О" => "скасовано", _ => "має статус «Проєкт»" } + ": ITA не прийме за ним час.";
+        if (plu is { ProjectRequired: true, HasProject: false } && string.CompareOrdinal(date, "2020-06-01") >= 0)
+            return "Замовлення веде бюджет за проєктом, а задачу до проєкту не прив’язано. Прив’яжіть її в ITA.";
+        return plu.SourceMissing ? "Для замовлення розвитку в задачі не вказано джерело завдання." : null;
+    }
+
+    private static bool Outside(string date, string? from, string? to) =>
+        (from is not null && string.CompareOrdinal(date, from) < 0) || (to is not null && string.CompareOrdinal(date, to) > 0);
+    private static string Shown(string date) => date.Length == 10 ? $"{date[8..]}.{date[5..7]}.{date[..4]}" : date;
+
+    private static string Prefix(RecordDto task, ItaTask found, string text)
     {
         if (AppealLink().IsMatch(text)) return "";
         if (AppealPrefix().Match(Value(task, "pluPrefix")) is { Success: true } stored) return stored.Value.TrimStart();
-        if (gate.Prefixes.TryGetValue(code, out var known) && DateTime.UtcNow - known.At < TimeSpan.FromMinutes(10)) return known.Prefix;
-        var found = await ita.Find(code, cancellationToken) ?? throw new WorkspaceException("Задачу в ITA не знайдено або доступ відсутній.", 404);
-        var prefix = AppealPrefix().Match(found.WorkLogName) is { Success: true } match ? match.Value.TrimStart() : found.OwnPluPrefix;
-        gate.Prefixes[code] = (prefix, DateTime.UtcNow);
-        return prefix;
+        return AppealPrefix().Match(found.WorkLogName) is { Success: true } match ? match.Value.TrimStart() : found.OwnPluPrefix;
     }
 
     // Те саме правило, що й pluText в інтерфейсі.
