@@ -7,7 +7,7 @@ import { formatDateInput } from './timeInput'
 import type { Workspace } from './model'
 import type { PluDraft, PluEntry, PluTransfer } from './plu'
 
-type PlanRow = { recordId: string; version: number; draft?: PluDraft | null; reason?: string | null }
+type PlanRow = { recordId: string; version: number; draft?: PluDraft | null; order?: string | null; reason?: string | null }
 type Plan = { userName: string; rows: PlanRow[] }
 
 const path = '/ita/plu/transfers'
@@ -86,7 +86,7 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
       {!plan && !error && <p className="muted" role="status">Перевіряю записи в журналі та PLU…</p>}
       {plan && !results && <>
         <p className="view-zone-hint">Нижче точний вміст рядків, які з’являться в PLU{plan.userName && ' користувача ' + plan.userName}. Тип роботи ITA візьме із задачі.
-          Виправити чи видалити створений рядок можна лише в ITA.</p>
+          Якщо замовлення задачі не пройде перевірку, ITA створить рядок із замовленням 8-МЗ. Виправити чи видалити рядок можна лише в ITA.</p>
         <div className="plu-summary" role="status">
           <span>Буде перенесено: <strong>{chosen.length}</strong>, {durationText(spanMinutes(chosen.map(row => row.draft!)), format)}</span>
           <span>Пропущено: <strong>{skipped.length}</strong></span>
@@ -96,12 +96,13 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
         </div>
         {onlyOne && <p className="palette-warning">Перший запис перенесіть окремо: залиште позначеним один, звірте його в ITA й натисніть «Перевірено». Після цього можна переносити кілька разом.</p>}
         {ready.length > 0 && <section className="plu-day"><h3>Буде перенесено</h3>
-          {ready.map(({ recordId, draft }) => draft && <article className="plu-row" key={recordId}>
+          {ready.map(({ recordId, draft, order }) => draft && <article className="plu-row" key={recordId}>
             <label className="plu-time plu-pick"><input type="checkbox" disabled={!!current} checked={!excluded.includes(recordId)}
               aria-label={'Перенести ' + formatDateInput(draft.date) + ' ' + draft.from + ' ' + draft.code}
               onChange={event => setExcluded(list => event.target.checked ? list.filter(id => id !== recordId) : [...list, recordId])} />
               <span>{formatDateInput(draft.date)}<br />{draft.from}–{draft.to}</span></label>
-            <div className="plu-main"><strong>{draft.code}</strong> <span className="plu-text">{draft.text}</span></div>
+            <div className="plu-main"><strong>{draft.code}</strong> <span className="plu-text">{draft.text}</span>
+              <p className="view-zone-hint">Замовлення задачі: {order}</p></div>
             {current === recordId ? <span className="pill amber">Надсилаю…</span> : <span />}<div />
           </article>)}</section>}
         {skipped.length > 0 && !hideSkipped && <section className="plu-day"><h3>Не буде перенесено</h3>
@@ -187,7 +188,7 @@ function TransferRow({ row, fallback, refresh }: { row: PluTransfer; fallback: S
   const resolve = (pluId: number | null) => act(async () => { await post(path + '/' + row.id + '/resolve', { pluId }); setCandidates(null) })
 
   return <Row {...shown} message={row.message} state={row.state}>
-    {linked && <p className="view-zone-hint">Рядок PLU №{row.pluId}. {row.checkedAt ? 'Перевірено вами в ITA.' : 'Звірте в ITA замовлення, виконавця й тип роботи.'}</p>}
+    {linked && <p className="view-zone-hint">Рядок PLU №{row.pluId}. {row.checkedAt ? 'Перевірено вами в ITA.' : 'Звірте в ITA замовлення, виконавця й тип роботи. Якщо там 8-МЗ, причина — у вхідних миттєвих повідомленнях ITA.'}</p>}
     <ErrorNotice error={error} />
     {candidates && (candidates.length
       ? <p className="view-zone-hint">Схоже, рядок створено. Якщо це він, прив’яжіть його:</p>

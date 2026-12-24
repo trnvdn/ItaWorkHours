@@ -29,7 +29,7 @@ public sealed class PluTransferRow
     public bool Active => State is Sending or Created or Unverified or Unknown;
 }
 
-internal sealed record PluPlanRow(string RecordId, int Version, PluDraft? Draft, string? Reason);
+internal sealed record PluPlanRow(string RecordId, int Version, PluDraft? Draft, string? Order, string? Reason);
 internal sealed record PluPlan(string UserName, PluPlanRow[] Rows);
 internal sealed record PluTransferDto(string Id, string BatchId, string RecordId, string State, PluDraft? Draft, long? PluId,
     string? Message, DateTime CreatedAt, DateTime? CheckedAt);
@@ -44,6 +44,7 @@ internal sealed class PluTransferGate
 {
     public SemaphoreSlim Sending { get; } = new(1, 1);
     public ConcurrentDictionary<int, (string Prefix, DateTime At)> Prefixes { get; } = new();
+    public ConcurrentDictionary<int, (string? Order, DateTime At)> Orders { get; } = new();
     public ConcurrentDictionary<string, bool> Accounts { get; } = new();
 }
 
@@ -221,6 +222,7 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
 
         var reasons = new Dictionary<string, string>();
         var drafts = new Dictionary<string, PluDraft>();
+        var orders = new Dictionary<string, string?>();
         foreach (var row in selected)
         {
             var task = tasks.GetValueOrDefault(row.Text("task"));
@@ -234,6 +236,15 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
                 else drafts[row.Record.Id] = new(row.Date, row.From, row.To, code, text, place!);
             }
             catch (WorkspaceException error) { reasons[row.Record.Id] = "Не вдалося перевірити префікс задачі. " + error.Message; }
+        }
+        foreach (var (id, draft) in drafts)
+        {
+            try
+            {
+                orders[id] = await Order(draft.Code, cancellationToken);
+                if (OrderReason(orders[id]) is { } reason) reasons[id] = reason;
+            }
+            catch (WorkspaceException error) { reasons[id] = "Не вдалося перевірити замовлення задачі. " + error.Message; }
         }
 
         PluEntry[] entries = [];
@@ -256,10 +267,10 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
                 gate.Accounts[userName] = true;
             }
             foreach (var (id, draft) in drafts)
-                if (PluReason(draft, entries) is { } reason) reasons[id] = reason;
+                if (PluReason(draft, entries) is { } reason) reasons.TryAdd(id, reason);
         }
         return (new(userName, selected.Select(row => new PluPlanRow(row.Record.Id, row.Record.Version,
-            drafts.GetValueOrDefault(row.Record.Id), reasons.GetValueOrDefault(row.Record.Id))).ToArray()), entries);
+            drafts.GetValueOrDefault(row.Record.Id), orders.GetValueOrDefault(row.Record.Id), reasons.GetValueOrDefault(row.Record.Id))).ToArray()), entries);
     }
 
     private static string? LocalReason(Local row, RecordDto? task, PluTransferRow? transfer, IEnumerable<Local> journal)
@@ -290,6 +301,24 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         }
         return null;
     }
+
+    // Замовлення передати не можна: ITA бере його із задачі, а якщо воно не підходить, ставить 8-МЗ без відмови.
+    private async Task<string?> Order(int code, CancellationToken cancellationToken)
+    {
+        if (gate.Orders.TryGetValue(code, out var known) && DateTime.UtcNow - known.At < TimeSpan.FromMinutes(2)) return known.Order;
+        var value = code.ToString(CultureInfo.InvariantCulture);
+        var order = (await plu.Tasks(value, cancellationToken)).FirstOrDefault(task => task.Code == value)?.OrderCode;
+        gate.Orders[code] = (order, DateTime.UtcNow);
+        return order;
+    }
+
+    private static string? OrderReason(string? order) => order switch
+    {
+        null => "ITA не знайшла задачу з таким кодом.",
+        "" => "У задачі немає замовлення: ITA поставила б 8-МЗ.",
+        _ when order.StartsWith("8-МЗ", StringComparison.OrdinalIgnoreCase) => "У задачі стоїть замовлення 8-МЗ.",
+        _ => null
+    };
 
     private async Task<string> Prefix(RecordDto task, int code, string text, CancellationToken cancellationToken)
     {
