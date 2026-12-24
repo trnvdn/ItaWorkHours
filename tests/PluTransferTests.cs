@@ -167,7 +167,9 @@ public sealed class PluTransferTests : IAsyncLifetime
         Assert.Contains("Уже перенесено", (await Plan("a")).Rows[0].Reason);
 
         ita.Rows.RemoveAt(index);
-        Assert.Equal(PluTransferRow.Dismissed, (await Service().Resolve(first.Id, null)).State);
+        await Service().Check(first.Id);
+        var released = await Service().Resolve(first.Id, null);
+        Assert.Equal((PluTransferRow.Dismissed, null), (released.State, released.CheckedAt));
         Assert.False(await Transferred("a"));
         var second = await Transfer("a");
         Assert.Equal(PluTransferRow.Created, second.State);
