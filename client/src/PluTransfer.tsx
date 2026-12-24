@@ -28,10 +28,11 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
   const stop = useRef(false)
   const format = workspace.preferences.durationFormat
 
-  const loadPlan = useEffectEvent(() => post<Plan>(path + '/plan', { recordIds, place }))
+  const loadPlan = () => post<Plan>(path + '/plan', { recordIds, place })
+  const loadFirst = useEffectEvent(loadPlan)
   useEffect(() => {
     let active = true
-    loadPlan().then(result => { if (active) setPlan(result) }, issue => { if (active) setError((issue as Error).message) })
+    loadFirst().then(result => { if (active) setPlan(result) }, issue => { if (active) setError((issue as Error).message) })
     return () => { active = false }
   }, [])
 
@@ -73,6 +74,18 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
     refresh()
   }
 
+  const [releasing, setReleasing] = useState(false)
+  async function release(transfer: PluTransfer) {
+    setReleasing(true)
+    setError('')
+    try {
+      await post(path + '/' + transfer.id + '/resolve', { pluId: null })
+      setPlan(await loadPlan())
+      refresh()
+    } catch (issue) { setError((issue as Error).message) }
+    finally { setReleasing(false) }
+  }
+
   const describe = (recordId: string) => {
     const entry = workspace.records.find(row => row.id === recordId)
     const start = String(entry?.values.start ?? ''), end = String(entry?.values.end ?? '')
@@ -106,7 +119,13 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
             {current === recordId ? <span className="pill amber">Надсилаю…</span> : <span />}<div />
           </article>)}</section>}
         {skipped.length > 0 && !hideSkipped && <section className="plu-day"><h3>Не буде перенесено</h3>
-          {skipped.map(row => <Row key={row.recordId} {...describe(row.recordId)} message={row.reason} state="skipped" />)}</section>}
+          {skipped.map(row => {
+            const linked = transfers.find(item => item.recordId === row.recordId && activeTransfer(item) && item.pluId != null)
+            return <Row key={row.recordId} {...describe(row.recordId)} message={row.reason} state="skipped">
+              {linked && <div className="plu-buttons"><button className="button outline small" type="button" disabled={!!current || releasing}
+                onClick={() => void release(linked)}>{releasing ? 'Перевіряю в PLU…' : 'Рядок видалено в ITA, дозволити перенести знову'}</button></div>}
+            </Row>
+          })}</section>}
       </>}
       {latest && shown && <>
         <div className="plu-summary" role="status">
@@ -198,12 +217,12 @@ function TransferRow({ row, fallback, refresh }: { row: PluTransfer; fallback: S
         Прив’язати №{entry.id}</button>)}
       {linked && !row.checkedAt && <button className="button outline small" type="button" disabled={busy}
         onClick={() => void act(() => post(path + '/' + row.id + '/check'))}><Check size={14} /> Перевірено</button>}
-      {row.state !== 'created' && <button className="button ghost small" type="button" disabled={busy} onClick={() => void act(async () => {
+      <button className="button ghost small" type="button" disabled={busy} onClick={() => void act(async () => {
         const result = await post<{ candidates: PluEntry[] }>(path + '/' + row.id + '/refresh')
         setCandidates(row.state === 'unknown' ? result.candidates : null)
-      })}><RefreshCw size={14} /> {row.state === 'unknown' ? 'Пошукати в PLU' : 'Звірити знову'}</button>}
-      {(candidates || row.state === 'unverified') && <button className="button ghost small" type="button" disabled={busy} onClick={() => void resolve(null)}>
-        В ITA рядка немає</button>}
+      })}><RefreshCw size={14} /> {row.state === 'unknown' ? 'Пошукати в PLU' : 'Звірити знову'}</button>
+      {(candidates || linked) && <button className="button ghost small" type="button" disabled={busy} onClick={() => void resolve(null)}>
+        {linked ? 'Рядок видалено в ITA' : 'В ITA рядка немає'}</button>}
     </div>}
   </Row>
 }

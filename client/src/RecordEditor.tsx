@@ -144,7 +144,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
     <form onSubmit={event => { event.preventDefault(); if (!confirmDelete) void run(() => save(values)) }}>
       <div className="modal-body editor-stack">
         <div className="muted">{draft.entity.definition.name}</div>
-        {linked && <p className="palette-warning">{linked.pluId != null ? 'Запис перенесено, рядок PLU №' + linked.pluId + '. Зміни тут і видалення в ITA не потраплять.'
+        {linked && <p className="palette-warning">{linked.pluId != null ? 'Запис перенесено, рядок PLU №' + linked.pluId + '. Зміни тут і видалення в ITA не потраплять. Якщо рядок видалено в ITA, натисніть «Перенести в ITA» й дозвольте перенести знову.'
           : 'Результат перенесення цього запису невідомий. З’ясуйте його в історії перенесень, перш ніж змінювати запис.'}</p>}
         <ErrorNotice error={error} />
         {lookupNotice && <p className="muted" role="status">{lookupNotice}</p>}
@@ -185,7 +185,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
         {draft.entry && !confirmDelete && <div className="footer-tools">
           {workspace.preferences.duplicate && duplicate && <button className="button soft icon" type="button" aria-label="Дублювати" disabled={busy || lookingUp}
             onClick={() => duplicate(values)}><Copy size={16} /></button>}
-          {transfer && !linked && <button className="button soft" type="button" disabled={busy || lookingUp || values !== draft.values}
+          {transfer && <button className="button soft" type="button" disabled={busy || lookingUp || values !== draft.values}
             title={values !== draft.values ? 'Спершу збережіть зміни' : undefined} onClick={() => transfer(draft.entry!.id)}><Send size={15} /> Перенести в ITA</button>}
           <button className="button ghost icon danger" type="button" aria-label="Видалити запис" disabled={busy || lookingUp}
             onClick={() => setConfirmDelete(true)}><Trash2 size={17} /></button>
