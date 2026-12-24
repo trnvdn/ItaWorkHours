@@ -88,7 +88,8 @@ export function PluCompare({ workspace, close, edit, journalText }: {
         <div className="plu-summary" role="status">
           <span>Є в PLU: <strong>{count('match')}</strong></span>
           <span>Немає в PLU: <strong>{count('missing')}</strong></span>
-          <span>Потребують уваги: <strong>{count('differs') + count('overlap') + count('blocked')}</strong></span>
+          <span>Відрізняються: <strong>{count('differs')}</strong></span>
+          {count('blocked') > 0 && <span>З помилками: <strong>{count('blocked')}</strong></span>}
           <span>Лише в PLU: <strong>{comparison.extras.length}</strong></span>
           <label className="checkbox-label push-right"><input type="checkbox" checked={onlyIssues} onChange={event => setOnlyIssues(event.target.checked)} />
             Лише відмінності</label>
@@ -131,8 +132,7 @@ function LocalRow({ row, zone, edit, copy, selected, select }: { zone: ViewTimeZ
     <label className="plu-time plu-pick"><input type="checkbox" checked={selected} onChange={event => select(event.target.checked)}
       aria-label={'Обрати запис: ' + row.from + ' ' + row.code} /><PluTime date={row.own && row.own.date !== row.date ? row.date : ''} from={row.from} to={row.to} own={row.own} zone={zone} /></label>
     <div className="plu-main"><strong>{row.code || 'Без коду'}</strong> <span className="plu-text">{row.text || 'Без опису'}</span>
-      {row.plu && row.status === 'differs' && <p className="view-zone-hint">У PLU: {row.plu.from}–{row.plu.to}, {row.plu.code}, {row.plu.text || 'без опису'}</p>}
-      {row.notes.map(note => <p className={'plu-reason ' + tone} key={note}>{note}</p>)}</div>
+      {row.notes.map(note => <p className={note.tone ? 'plu-reason ' + note.tone : 'view-zone-hint'} key={note.text}>{note.text}</p>)}</div>
     <span className={'pill ' + tone}>{label}</span>
     <div className="plu-actions">
       {row.text.trim() && row.status !== 'match' && <button className="button icon ghost" type="button" title="Копіювати опис" aria-label={'Копіювати опис: ' + row.from + ' ' + row.code}
