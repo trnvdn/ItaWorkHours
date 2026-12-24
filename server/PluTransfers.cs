@@ -29,8 +29,8 @@ public sealed class PluTransferRow
     public bool Active => State is Sending or Created or Unverified or Unknown;
 }
 
-internal sealed record PluPlanRow(string RecordId, int Version, PluDraft? Draft, string? Order, string? Reason);
-internal sealed record PluPlan(string UserName, PluPlanRow[] Rows, bool ConditionsUnknown = false);
+internal sealed record PluPlanRow(string RecordId, int Version, PluDraft? Draft, string? Order, string? Period, string? Reason);
+internal sealed record PluPlan(string UserName, PluPlanRow[] Rows);
 internal sealed record PluTransferDto(string Id, string BatchId, string RecordId, string State, PluDraft? Draft, long? PluId,
     string? Message, DateTime CreatedAt, DateTime? CheckedAt);
 internal sealed record PluPlanInput(string[]? RecordIds, string? Place);
@@ -44,6 +44,7 @@ internal sealed class PluTransferGate
 {
     public SemaphoreSlim Sending { get; } = new(1, 1);
     public ConcurrentDictionary<int, (ItaTask Task, DateTime At)> Tasks { get; } = new();
+    public ConcurrentDictionary<int, (PluPeriod? Period, DateTime At)> Periods { get; } = new();
     public ConcurrentDictionary<int, (string? Order, DateTime At)> Orders { get; } = new();
     public ConcurrentDictionary<string, bool> Accounts { get; } = new();
 }
@@ -230,7 +231,7 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         var reasons = new Dictionary<string, string>();
         var drafts = new Dictionary<string, PluDraft>();
         var orders = new Dictionary<string, string?>();
-        var conditionsUnknown = false;
+        var periods = new Dictionary<string, string?>();
         foreach (var row in selected)
         {
             var task = tasks.GetValueOrDefault(row.Text("task"));
@@ -239,11 +240,12 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
             try
             {
                 var found = await Find(code, cancellationToken);
-                conditionsUnknown |= found.Plu is null;
+                var period = await Period(code, cancellationToken);
+                periods[row.Record.Id] = Shown(period);
                 var text = Compose(row.Text("text"), Prefix(task!, found, row.Text("text")));
                 var length = text.ReplaceLineEndings("\r\n").Length;
                 if (length > MaxText) reasons[row.Record.Id] = $"Опис разом із префіксом має {length} символів, у PLU вміщується {MaxText}.";
-                else if (TaskReason(found, row.Date) is { } refused) reasons[row.Record.Id] = refused;
+                else if (TaskReason(found, period, row.Date) is { } refused) reasons[row.Record.Id] = refused;
                 else drafts[row.Record.Id] = new(row.Date, row.From, row.To, code, text, place!);
             }
             catch (WorkspaceException error) { reasons[row.Record.Id] = "Не вдалося перевірити задачу в ITA. " + error.Message; }
@@ -281,7 +283,8 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
                 if (PluReason(draft, entries) is { } reason) reasons.TryAdd(id, reason);
         }
         return (new(userName, selected.Select(row => new PluPlanRow(row.Record.Id, row.Record.Version,
-            drafts.GetValueOrDefault(row.Record.Id), orders.GetValueOrDefault(row.Record.Id), reasons.GetValueOrDefault(row.Record.Id))).ToArray(), conditionsUnknown), entries);
+            drafts.GetValueOrDefault(row.Record.Id), orders.GetValueOrDefault(row.Record.Id), periods.GetValueOrDefault(row.Record.Id),
+            reasons.GetValueOrDefault(row.Record.Id))).ToArray()), entries);
     }
 
     private static string? LocalReason(Local row, RecordDto? task, PluTransferRow? transfer, IEnumerable<Local> journal)
@@ -339,30 +342,36 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         return found;
     }
 
+    private async Task<PluPeriod?> Period(int code, CancellationToken cancellationToken)
+    {
+        if (gate.Periods.TryGetValue(code, out var known) && DateTime.UtcNow - known.At < TimeSpan.FromMinutes(2)) return known.Period;
+        PluPeriod? period;
+        // Не всі задачі доступні цьому розрахунку. Тоді перегляд каже, що строки не перевірено.
+        try { period = await plu.Period(code, cancellationToken); }
+        catch (WorkspaceException) { return null; }
+        gate.Periods[code] = (period, DateTime.UtcNow);
+        return period;
+    }
+
     /// <summary>
     /// Перевірки, які ITA робить сама, але через API замість відмови мовчки ставить 8-МЗ.
-    /// Ліміти часу, бюджет і персональне закриття періоду звідси не видно.
+    /// Прив’язку до проєкту, ліміти часу й бюджет звідси не видно.
     /// </summary>
-    private static string? TaskReason(ItaTask task, string date)
+    private static string? TaskReason(ItaTask task, PluPeriod? period, string date)
     {
         if (task.Status == "X") return "Задачу виключено під час перепланування: ITA не прийме за нею час.";
         if (task is { Status: "C", TaskType: 2 or 4 or 5 or 6 }) return "Звернення закрито замовником: ITA не прийме за ним час.";
-        if (task.Plu is not { } plu) return null;
-        // Строки задачі діють, лише коли заповнені обидва; строки замовлення — кожен окремо.
-        if (plu is { PlannedFrom: { } from, PlannedTo: { } to } && Outside(date, from, to))
-            return $"Задачу заплановано на {Shown(from)}–{Shown(to)}: запис за {Shown(date)} ITA не прийме. Змініть строки задачі в ITA.";
-        if (Outside(date, plu.OrderFrom, plu.OrderTo))
-            return $"Замовлення задачі не діє на {Shown(date)}. Змініть замовлення або його строки в ITA.";
-        if (plu.OrderStatus is "В" or "О" or "Р")
-            return "Замовлення задачі " + plu.OrderStatus switch { "В" => "виконано", "О" => "скасовано", _ => "має статус «Проєкт»" } + ": ITA не прийме за ним час.";
-        if (plu is { ProjectRequired: true, HasProject: false } && string.CompareOrdinal(date, "2020-06-01") >= 0)
-            return "Замовлення веде бюджет за проєктом, а задачу до проєкту не прив’язано. Прив’яжіть її в ITA.";
-        return plu.SourceMissing ? "Для замовлення розвитку в задачі не вказано джерело завдання." : null;
+        // Строки діють, лише коли заповнені обидва, межі включно.
+        return period is { From: { } from, To: { } to } && (Date(date) < from || Date(date) > to)
+            ? $"Задачу заплановано на {from:dd.MM.yyyy}–{to:dd.MM.yyyy}: запис за {Date(date):dd.MM.yyyy} ITA не прийме. Потрібно змінити строки задачі в ITA." : null;
     }
 
-    private static bool Outside(string date, string? from, string? to) =>
-        (from is not null && string.CompareOrdinal(date, from) < 0) || (to is not null && string.CompareOrdinal(date, to) > 0);
-    private static string Shown(string date) => date.Length == 10 ? $"{date[8..]}.{date[5..7]}.{date[..4]}" : date;
+    private static string? Shown(PluPeriod? period) => period switch
+    {
+        null => null,
+        { From: { } from, To: { } to } => $"{from:dd.MM.yyyy}–{to:dd.MM.yyyy}",
+        _ => "без обмежень"
+    };
 
     private static string Prefix(RecordDto task, ItaTask found, string text)
     {

@@ -301,38 +301,52 @@ public sealed class PluTransferTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("2026-10-01", "2026-11-30", "заплановано на 01.10.2026–30.11.2026: запис за 22.12.2026")]
-    [InlineData("2026-12-23", "2026-12-31", "заплановано на")]
-    [InlineData("2026-12-22", "2026-12-22", null)]
-    [InlineData(null, "2026-11-30", null)]
-    [InlineData("2027-01-01", null, null)]
-    public async Task Task_period_works_like_in_ita(string? from, string? to, string? reason)
+    [InlineData("/Date(1790812800257)/", "/Date(1795996800257)/", "01.10.2026–30.11.2026", "запис за 22.12.2026")]
+    [InlineData("2026-10-01T00:00:00", "2026-11-30T00:00:00", "01.10.2026–30.11.2026", "запис за 22.12.2026")]
+    [InlineData("2026-12-23", "2026-12-31", "23.12.2026–31.12.2026", "заплановано на")]
+    [InlineData("2026-12-22", "2026-12-22", "22.12.2026–22.12.2026", null)]
+    [InlineData("/Date(-62135596800000)/", "2026-11-30", "без обмежень", null)]
+    [InlineData("2027-01-01", "0001-01-01T00:00:00", "без обмежень", null)]
+    [InlineData(null, "2026-11-30", null, null)]
+    [InlineData("2026-10-01", "незрозуміло", null, null)]
+    public async Task Task_period_works_like_in_ita(string? from, string? to, string? shown, string? reason)
     {
         await Entry("a");
-        ita.Conditions = new { plannedFrom = from, plannedTo = to, orderStatus = "" };
-        var plan = await Plan("a");
-        Assert.False(plan.ConditionsUnknown);
-        if (reason is null) Assert.Null(plan.Rows[0].Reason);
-        else Assert.Contains(reason, plan.Rows[0].Reason);
-        Assert.Equal(reason is null ? 1 : 0, (await Transfer("a", force: true)).State == PluTransferRow.Created ? ita.Adds.Count : 0);
+        ita.Period = JsonSerializer.Serialize(new { TaskCode = 1001, BeginDate = from, EndDate = to });
+        var row = (await Plan("a")).Rows[0];
+        Assert.Equal(shown, row.Period);
+        if (reason is null) Assert.Null(row.Reason);
+        else Assert.Contains(reason, row.Reason);
+        Assert.Equal(reason is null ? PluTransferRow.Created : PluTransferRow.NotSent, (await Transfer("a", force: true)).State);
+        Assert.Equal(reason is null ? 1 : 0, ita.Adds.Count);
     }
 
     [Theory]
-    [InlineData("""{"projectRequired":true,"hasProject":false}""", "до проєкту не прив’язано")]
-    [InlineData("""{"projectRequired":true,"hasProject":true}""", null)]
-    [InlineData("""{"projectRequired":false,"hasProject":false}""", null)]
-    [InlineData("""{"orderTo":"2026-12-21"}""", "не діє на 22.12.2026")]
-    [InlineData("""{"orderFrom":"2026-12-23"}""", "не діє на 22.12.2026")]
-    [InlineData("""{"orderFrom":"2026-12-22","orderTo":"2026-12-22"}""", null)]
-    [InlineData("""{"orderStatus":"В"}""", "виконано")]
-    [InlineData("""{"orderStatus":"П"}""", null)]
-    [InlineData("""{"sourceMissing":true}""", "джерело завдання")]
-    public async Task Order_conditions_are_checked(string conditions, string? reason)
+    [InlineData("null")]
+    [InlineData("""{"TaskCode":5,"BeginDate":"2026-10-01","EndDate":"2026-11-30"}""")]
+    [InlineData("<html>")]
+    [InlineData(null)]
+    public async Task Unknown_period_is_reported_and_does_not_block(string? body)
     {
         await Entry("a");
-        ita.Conditions = JsonSerializer.Deserialize<JsonElement>(conditions);
-        if (reason is null) Assert.Null((await Plan("a")).Rows[0].Reason);
-        else Assert.Contains(reason, (await Plan("a")).Rows[0].Reason);
+        ita.Period = body;
+        var row = (await Plan("a")).Rows[0];
+        Assert.Null(row.Period);
+        Assert.Null(row.Reason);
+    }
+
+    [Fact]
+    public async Task Employee_code_is_asked_again_for_another_account()
+    {
+        await Entry("a");
+        await Entry("b", "11:00", "12:00");
+        await Plan("a");
+        await Plan("b");
+        Assert.Equal(["user"], ita.Employees);
+        ita.Credentials = new("other", "password");
+        gate.Periods.Clear();
+        await Plan("a");
+        Assert.Equal(["user", "other"], ita.Employees);
     }
 
     [Theory]
@@ -346,7 +360,6 @@ public sealed class PluTransferTests : IAsyncLifetime
         await Entry("a");
         (ita.Status, ita.TaskType) = (status, taskType);
         var plan = await Plan("a");
-        Assert.True(plan.ConditionsUnknown);
         if (reason is null) Assert.Null(plan.Rows[0].Reason);
         else Assert.Contains(reason, plan.Rows[0].Reason);
     }
@@ -431,7 +444,9 @@ public sealed class PluTransferTests : IAsyncLifetime
         public Dictionary<int, string> WorkLogNames { get; } = new() { [1001] = "Назва", [1002] = "Назва" };
         public string Status { get; set; } = "";
         public int TaskType { get; set; }
-        public object? Conditions { get; set; }
+        public string? Period { get; set; } = """{"TaskCode":0}""";
+        public List<string> Employees { get; } = [];
+        private string user = "";
         public Dictionary<int, string?> Orders { get; } = [];
         public Func<(HttpStatusCode Status, string Body)>? Reply { get; set; }
         public Func<Task>? Wait { get; set; }
@@ -445,13 +460,24 @@ public sealed class PluTransferTests : IAsyncLifetime
             if (Offline) throw new HttpRequestException("offline");
             var path = request.RequestUri!.AbsolutePath["/ws/api/".Length..];
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
+            if (path == "login") user = JsonDocument.Parse(body).RootElement.GetProperty("login").GetString()!;
             if (path == "login") return Json($$"""{"Success":true,"UserName":"{{JsonDocument.Parse(body).RootElement.GetProperty("login")}}","Ticket":"t"}""");
             Assert.Equal("t", Assert.Single(request.Headers.GetValues("Ticket")));
             if (path == "_CLAUDE.PLDTASK.GET")
             {
                 var code = JsonDocument.Parse(body).RootElement.GetProperty("taskCode").GetInt32();
                 return WorkLogNames.TryGetValue(code, out var name)
-                    ? Json(JsonSerializer.Serialize(new { code, title = "Назва", type = "internal", taskType = TaskType, status = Status, workLogName = name, plu = Conditions })) : new(HttpStatusCode.NotFound);
+                    ? Json(JsonSerializer.Serialize(new { code, title = "Назва", type = "internal", taskType = TaskType, status = Status, workLogName = name })) : new(HttpStatusCode.NotFound);
+            }
+            if (path == "PLDWEB.GETUSERPARAMETERS")
+            {
+                Employees.Add(user);
+                return Json(JsonSerializer.Serialize(new { Code = "K" + user, IsMainSupportCenter = true }));
+            }
+            if (path == "PLDWEB.GETINNERTASK")
+            {
+                Assert.Equal("K" + user, JsonDocument.Parse(body).RootElement.GetProperty("EmployeeCode").GetString());
+                return Period is null ? new(HttpStatusCode.Forbidden) : Json(Period);
             }
             if (path == "_PLUEDITOR_GETPLD")
             {

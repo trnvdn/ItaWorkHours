@@ -9,6 +9,8 @@ namespace ItaWorkHours;
 internal sealed record PluEntry(long Id, string Date, string From, string To, int Code, string Text,
     string ObjectCode, string OrderCode, string Place);
 internal sealed record PluDraft(string Date, string From, string To, int Code, string Text, string Place);
+/// <summary>Планові строки задачі. Порожня межа в ITA не заповнена.</summary>
+internal sealed record PluPeriod(DateOnly? From, DateOnly? To);
 internal sealed record PluAdded(string State, long? Id, string? Message);
 internal sealed record PluDay(string Date, string From, string? To, string? Total);
 internal sealed record PluTask(string Code, string Title, string ObjectCode, string OrderCode);
@@ -21,6 +23,7 @@ internal sealed partial class PluClient(IHttpClientFactory factory, Func<ItaCred
     public const int MaxDays = 62;
     public const int MaxTasks = 100;
     private readonly ItaSession session = new(loadCredentials);
+    private Employee? employee;
 
     public async Task<PluJournal> Journal(DateOnly from, DateOnly to, CancellationToken cancellationToken)
     {
@@ -110,8 +113,43 @@ internal sealed partial class PluClient(IHttpClientFactory factory, Func<ItaCred
         catch (WorkspaceException error) { return ([], error.Message); }
     }
 
-    // Повтор після нового входу безпечний лише тому, що всі запити тут читають дані.
+    /// <summary>Планові строки задачі або null, якщо ITA їх не віддала. Лише читання, тим самим розрахунком, що й сайт підтримки.</summary>
+    public async Task<PluPeriod?> Period(int code, CancellationToken cancellationToken)
+    {
+        // Код працівника належить входу: після зміни облікового запису питаємо його знову.
+        if (employee is not { } known || session.Cached(session.Credentials()) != known.Login)
+        {
+            var (user, login) = await Request<UserRow>("PLDWEB.GETUSERPARAMETERS", new { }, One<UserRow>, cancellationToken);
+            if (string.IsNullOrWhiteSpace(user.Code)) return null;
+            employee = known = new(login, user.Code);
+        }
+        var (task, _) = await Request<PeriodRow>("PLDWEB.GETINNERTASK", new { TaskCode = code, EmployeeCode = known.Code, FromReadOnlyBase = true }, One<PeriodRow>, cancellationToken);
+        return task.TaskCode == code && Planned(task.BeginDate, out var from) && Planned(task.EndDate, out var to) ? new(from, to) : null;
+    }
+
+    // Дата 0001-01-01 означає незаповнену межу. Нерозбірлива чи відсутня дата — що строки невідомі.
+    private static bool Planned(string? value, out DateOnly? date)
+    {
+        date = null;
+        DateOnly day;
+        if (JsonDate().Match(value ?? "") is { Success: true } match && long.TryParse(match.Groups[1].Value, CultureInfo.InvariantCulture, out var milliseconds) &&
+            milliseconds is >= -62135596800000 and <= 253402300799999)
+            day = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).UtcDateTime);
+        else if (value is not { Length: >= 10 } || !DateOnly.TryParseExact(value[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day)) return false;
+        if (day.Year > 1) date = day;
+        return true;
+    }
+
+    [GeneratedRegex(@"\A/Date\((-?[0-9]{1,15})\)/\z")] private static partial Regex JsonDate();
+
     private async Task<(T[] Rows, string UserName)> Read<T>(string path, CancellationToken cancellationToken)
+    {
+        var (rows, login) = await Request<T[]>(path, null, Rows<T>, cancellationToken);
+        return (rows, login.UserName);
+    }
+
+    // Повтор після нового входу безпечний лише тому, що всі запити тут читають дані.
+    private async Task<(T Value, ItaLogin Login)> Request<T>(string path, object? body, Func<string, T?> parse, CancellationToken cancellationToken) where T : class
     {
         var credentials = session.Credentials();
         using var client = factory.CreateClient(ClientName);
@@ -119,13 +157,13 @@ internal sealed partial class PluClient(IHttpClientFactory factory, Func<ItaCred
         {
             var cached = session.Cached(credentials);
             var login = cached ?? await session.Login(client, credentials, null, cancellationToken);
-            var (rows, status) = await Send<T>(client, path, login, cancellationToken);
-            if (rows is null && cached is not null)
+            var (value, status) = await Send(client, path, body, parse, login, cancellationToken);
+            if (value is null && cached is not null)
             {
                 login = await session.Login(client, credentials, cached, cancellationToken);
-                (rows, status) = await Send<T>(client, path, login, cancellationToken);
+                (value, status) = await Send(client, path, body, parse, login, cancellationToken);
             }
-            if (rows is not null) return (rows, login.UserName);
+            if (value is not null) return (value, login);
             throw status switch
             {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
@@ -145,14 +183,33 @@ internal sealed partial class PluClient(IHttpClientFactory factory, Func<ItaCred
         catch (JsonException) { throw ItaSession.UnexpectedResponse(); }
     }
 
-    private static async Task<(T[]? Rows, HttpStatusCode Status)> Send<T>(HttpClient client, string path, ItaLogin login,
-        CancellationToken cancellationToken)
+    private static async Task<(T? Value, HttpStatusCode Status)> Send<T>(HttpClient client, string path, object? body, Func<string, T?> parse, ItaLogin login,
+        CancellationToken cancellationToken) where T : class
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, path);
+        if (body is not null) request.Content = JsonContent.Create(body, options: JsonSerializerOptions.Default);
         request.Headers.Add("Ticket", login.Ticket);
         using var response = await client.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode) return (null, response.StatusCode);
-        return (Rows<T>(await response.Content.ReadAsStringAsync(cancellationToken)), response.StatusCode);
+        return (parse(await response.Content.ReadAsStringAsync(cancellationToken)), response.StatusCode);
+    }
+
+    private static T? One<T>(string payload) where T : class, new()
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            return root.ValueKind switch
+            {
+                JsonValueKind.String => One<T>(root.GetString()!),
+                JsonValueKind.Object => root.Deserialize<T>(ItaSession.Json),
+                // Задача недоступна: це відповідь, а не протермінований вхід.
+                JsonValueKind.Null => new T(),
+                _ => null
+            };
+        }
+        catch (JsonException) { return null; }
     }
 
     // Розрахунок СКД віддає вже серіалізований рядок, тому масив може прийти як JSON усередині JSON.
@@ -203,6 +260,14 @@ internal sealed partial class PluClient(IHttpClientFactory factory, Func<ItaCred
     private sealed record EntryRow(long Id, [property: JsonPropertyName("time_from")] string? TimeFrom,
         [property: JsonPropertyName("time_to")] string? TimeTo, string? Date, int Kpld, string? ObjCode, string? KzajCode,
         string? Description, string? PlaceWork);
+    private sealed record Employee(ItaLogin Login, string Code);
+    private sealed record UserRow { public string? Code { get; init; } }
+    private sealed record PeriodRow
+    {
+        public int TaskCode { get; init; }
+        public string? BeginDate { get; init; }
+        public string? EndDate { get; init; }
+    }
     private sealed record AddResponse(bool? Success, long? Id, string? MessageError);
     private sealed record DayRow(string? DateFrom, string? DateTo, string? TotalTime);
     private sealed record TaskRow(int Kpld, string? Npld, string? PldObjCode, string? PldKzaj);
