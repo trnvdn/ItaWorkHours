@@ -31,6 +31,16 @@ const appealPrefix = new RegExp(appealLinkSource + ';', 'i')
 /** Із «Найменування для журналу» лишає тільки посилання на звернення до «;» включно, а без посилання — порожній рядок. */
 export const pluPrefix = (value: Value | undefined) => (typeof value === 'string' && appealPrefix.exec(value)?.[0].trimStart()) || ''
 
+export type ItaTask = { code: string; title: string; description: string; url: string; workLogName: string; ownPluPrefix: string }
+/** Готує опис роботи до копіювання. Не відхиляється: якщо префікс дізнатися не вдалося, повертає пояснення. */
+export type JournalText = (value: Value | undefined, taskId: Value | undefined) => Promise<{ text: string; warning?: string }>
+export const itaPrefix = (task: ItaTask) => pluPrefix(task.workLogName) || task.ownPluPrefix
+
+/** Чи треба спитати в ITA про префікс, перш ніж копіювати опис: у задачі є код, а префікса немає ні в ній, ні в тексті. */
+export const prefixUnknown = (value: Value | undefined, task?: Entry) =>
+  !!task && typeof value === 'string' && !!value.trim() && !appealLink.test(value) && !pluPrefix(task.values.pluPrefix) &&
+  /^(?:PLD[\s-]*)?[1-9]\d*$/i.test(String(task.values.code ?? '').trim())
+
 /** Опис роботи для PLU: префікс задачі та текст запису. Текст, який уже починається з посилання, лишається як є. */
 export function pluText(value: Value | undefined, task?: Entry) {
   const text = typeof value === 'string' ? value : ''

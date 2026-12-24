@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, FileText, Search, Trash2 } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { ErrorNotice, Modal, ValueInput } from './components'
-import { pluPrefix, pluText } from './plu'
+import { itaPrefix, pluPrefix } from './plu'
+import type { ItaTask, JournalText } from './plu'
 import { PluTaskPicker } from './PluTaskPicker'
 import { RelationSelect } from './RelationSelect'
 import { displayValue, durationText, entryTitle, getValue, isBlank, request, unavailableHint } from './model'
@@ -10,12 +11,12 @@ import { applyDuration, parseDuration, wallTime } from './timeInput'
 import type { DeleteOption, DeleteReferences, DurationFormat, Entity, Entry, Field, Value, Values, Workspace } from './model'
 
 export type Draft = { entity: Entity; entry?: Entry; values: Values; confirmDelete?: boolean }
-type ItaTask = { code: string; title: string; description: string; url: string; workLogName: string; ownPluPrefix: string }
 
-export function RecordEditor({ draft, workspace, close, save, remove, duplicate, createTask, title }: {
+export function RecordEditor({ draft, workspace, close, save, remove, duplicate, createTask, journalText, title }: {
   draft: Draft; workspace: Workspace; close: () => void; save: (values: Values) => Promise<void>
   remove?: (option?: DeleteOption) => Promise<void>; duplicate?: (values: Values) => void
   createTask?: (entity: Entity, values: Values) => Promise<Entry>
+  journalText?: JournalText
   title?: string
 }) {
   const [values, setValues] = useState(draft.values)
@@ -44,16 +45,15 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
     const task = field.type === 'relation' && field.targetEntityId === 'tasks'
       ? workspace.records.find(record => record.id === values[field.id])?.values
       : draft.entity.id === 'tasks' && (field.id === 'code' || field.id === 'description') ? { [field.id]: values[field.id] } : undefined
-    const targets: { title: string; status: string; value: Value | undefined; icon?: typeof Copy }[] = [
+    const targets: { title: string; status: string; value: Value | undefined; icon?: typeof Copy; prepare?: () => ReturnType<JournalText> }[] = [
       { title: 'Копіювати номер задачі', status: 'Номер задачі скопійовано', value: task?.code },
       { title: 'Копіювати опис задачі', status: 'Опис задачі скопійовано', value: task?.description, icon: FileText },
     ].filter(target => target.value != null && String(target.value).trim() !== '')
     const own = draft.entity.id === 'tasks' && (field.id === 'code' || field.id === 'description')
     if (field.id === cardCopyField?.id && !(own && targets.length) && !isBlank(values[field.id]))
       targets.push({ title: 'Копіювати: ' + field.name, status: 'Скопійовано: ' + field.name,
-        value: draft.entity.id === 'journal' && field.id === 'text'
-          ? pluText(values.text, workspace.records.find(record => record.id === values.task))
-          : displayValue(field, values[field.id], workspace) })
+        value: displayValue(field, values[field.id], workspace),
+        prepare: journalText && draft.entity.id === 'journal' && field.id === 'text' ? () => journalText(values.text, values.task) : undefined })
     return targets
   }
 
@@ -101,7 +101,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
     try {
       const task = await request<ItaTask>('/ita/tasks/lookup', 'POST', { code }, controller.signal)
       if (controller.signal.aborted) return
-      const prefix = pluPrefix(task.workLogName) || task.ownPluPrefix
+      const prefix = itaPrefix(task)
       setValues(current => {
         const updated: Values = { ...current, code: codeField.type === 'number' ? Number(task.code) : task.code }
         function fill(id: string, value: string, accepts: string[]) {
@@ -168,7 +168,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
             return <div className="field-label" key={field.id}>
               {field.type !== 'boolean' && <span>{field.name}{field.required && <span className="required"> *</span>}</span>}
               {copyTargets.length ? <div className="field-copy">{input}
-                {copyTargets.map(target => <CopyFieldButton key={target.title} {...target} announce={setCopyStatus} />)}</div> : input}
+                {copyTargets.map(target => <CopyFieldButton key={target.title} {...target} announce={setCopyStatus} warn={setError} />)}</div> : input}
               {field === codeField && <PluTaskPicker pick={code => {
                 changeValue(field, field.type === 'number' ? Number(code) : code)
                 void lookup(code)
@@ -265,15 +265,22 @@ function DurationInput({ field, values, text, change, clearDraft, format }: {
     onChange={event => change(event.target.value)} />
 }
 
-function CopyFieldButton({ title, status, value, announce, icon: Icon = Copy }: {
-  title: string; status: string; value: Value | undefined; announce: (text: string) => void; icon?: typeof Copy
+function CopyFieldButton({ title, status, value, prepare, announce, warn, icon: Icon = Copy }: {
+  title: string; status: string; value: Value | undefined; prepare?: () => ReturnType<JournalText>
+  announce: (text: string) => void; warn: (text: string) => void; icon?: typeof Copy
 }) {
+  const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   const timer = useRef<number>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
-  return <button type="button" className="copy-code copy-field" title={title} aria-label={title}
+  return <button type="button" className="copy-code copy-field" title={title} aria-label={title} disabled={busy}
     onClick={async () => {
-      const ok = await copyText(value)
+      const prepared = prepare?.()
+      setBusy(!!prepared)
+      const ok = await copyText(prepared ? prepared.then(result => result.text) : value)
+      setBusy(false)
+      const warning = (await prepared)?.warning
+      if (warning) warn(warning)
       announce(ok ? status : 'Не вдалося скопіювати')
       if (!ok) return
       setDone(true)

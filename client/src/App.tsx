@@ -11,7 +11,9 @@ import { AppearanceEditor } from './AppearanceEditor'
 import { ShortcutEditor } from './ShortcutEditor'
 import { ItaSettingsEditor } from './ItaSettingsEditor'
 import { PluCompare } from './PluCompare'
-import { pluJournalReady, pluPrefix } from './plu'
+import { copyText } from './clipboard'
+import { itaPrefix, pluJournalReady, pluPrefix, pluText, prefixUnknown } from './plu'
+import type { ItaTask, JournalText } from './plu'
 import { bindingLabel, canInvokeWhileTyping, findShortcut, resolveBindings } from './shortcuts'
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
@@ -291,6 +293,7 @@ export default function App() {
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const itaPrefixes = useRef(new Map<string, Promise<string>>())
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [instant, setInstant] = useState(() => new Date())
   const appearance = appearancePreview ?? workspace?.preferences.appearance ?? defaultAppearance
@@ -532,7 +535,7 @@ export default function App() {
     return result.entity
   }
 
-  async function saveEntry(target: Entity, values: Values, entry?: Entry) {
+  async function storeEntry(target: Entity, values: Values, entry?: Entry) {
     const path = '/entities/' + target.id + '/records' + (entry ? '/' + entry.id : '')
     const cleaned = target.id === 'tasks' && !isBlank(values.pluPrefix) ? { ...values, pluPrefix: pluPrefix(values.pluPrefix) || null } : values
     const saved = await request<Entry>(path, entry ? 'PUT' : 'POST', { values: cleaned, version: entry?.version })
@@ -541,8 +544,51 @@ export default function App() {
         ? current.records.map(row => row.id === saved.id && row.version <= saved.version ? saved : row)
         : [saved, ...current.records],
     }))
+    return saved
+  }
+
+  async function saveEntry(target: Entity, values: Values, entry?: Entry) {
+    const saved = await storeEntry(target, values, entry)
     setNotice('Запис збережено')
     return saved
+  }
+
+  async function findPrefix(task: Entry) {
+    const { source } = await request<{ source: string }>('/ita/settings')
+    if (source === 'none') return ''
+    const prefix = itaPrefix(await request<ItaTask>('/ita/tasks/lookup', 'POST', { code: String(task.values.code) }, AbortSignal.timeout(10_000)))
+    const tasks = workspace?.entities.find(item => item.id === 'tasks')
+    if (prefix && tasks?.definition.fields.some(field => field.id === 'pluPrefix')) {
+      // Задачу могли щойно змінити. Префікс уже відомий до кінця сеансу, тож копіювання від цього не залежить.
+      await storeEntry(tasks, { ...task.values, pluPrefix: prefix }, task).catch(() => {})
+    }
+    return prefix
+  }
+
+  const journalText: JournalText = async (value, taskId) => {
+    const task = workspace?.records.find(record => record.id === taskId)
+    if (!task || !prefixUnknown(value, task)) return { text: pluText(value, task) }
+    const key = task.id + '/' + task.values.code
+    let search = itaPrefixes.current.get(key)
+    if (!search) {
+      search = findPrefix(task)
+      itaPrefixes.current.set(key, search)
+    }
+    try {
+      const prefix = await search
+      return { text: pluText(value, { ...task, values: { ...task.values, pluPrefix: prefix } }) }
+    } catch (issue) {
+      itaPrefixes.current.delete(key)
+      const reason = (issue as Error).name === 'TimeoutError' ? 'ITA не відповіла вчасно.' : (issue as Error).message
+      return { text: pluText(value, task), warning: 'Опис скопійовано без перевірки префікса. ' + reason }
+    }
+  }
+
+  async function copyJournal(entry: Entry) {
+    const prepared = journalText(entry.values.text, entry.values.task)
+    if (prefixUnknown(entry.values.text, workspace?.records.find(record => record.id === entry.values.task))) setNotice('Готую опис: перевіряю префікс в ITA…')
+    const ok = await copyText(prepared.then(result => result.text))
+    setNotice(ok ? (await prepared).warning ?? 'Опис скопійовано' : 'Не вдалося скопіювати')
   }
 
   async function saveTableLayout(input: { compactWidth: boolean } | { viewKey: string; fieldId: string; width: number }) {
@@ -671,7 +717,7 @@ export default function App() {
             </div>
           </div>
           <WorkspaceTable key={entity.id + '/' + view.id} entity={entity} view={view} workspace={workspace} entries={filtered} allCount={records.length}
-            selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable} copyRef={copyRow}
+            selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable} copyRef={copyRow} copyJournal={copyJournal}
             saveWidth={(fieldId, width) => void saveTableLayout({ viewKey: entity.id + '/' + view.id, fieldId, width })}
             create={() => create()} edit={edit} saveInline={async (values, entry) => {
               const saved = await saveEntry(entity, values, entry)
@@ -697,8 +743,8 @@ export default function App() {
         setViewIds(current => ({ ...current, [entity.id]: remove ? views[0].id : updated.id }))
         setViewDraft(null)
       }} />}
-    {pluOpen && <PluCompare workspace={workspace} close={() => setPluOpen(false)} edit={edit} />}
-    {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)} createTask={saveEntry}
+    {pluOpen && <PluCompare workspace={workspace} close={() => setPluOpen(false)} edit={edit} journalText={journalText} />}
+    {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)} createTask={saveEntry} journalText={journalText}
       save={async values => {
         const saved = await saveEntry(draft.entity, values, draft.entry)
         if (!draft.entry && draft.entity.id !== entity.id) {

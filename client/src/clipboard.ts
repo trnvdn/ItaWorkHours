@@ -1,10 +1,21 @@
 import type { Entity, Field, Value } from './model'
 
-export async function copyText(value: Value | undefined) {
+let latestCopy = 0
+
+export async function copyText(value: Value | undefined | Promise<string>) {
+  const copy = ++latestCopy
   try {
-    await navigator.clipboard.writeText(String(value ?? ''))
+    // Дозвіл на буфер діє лише одразу після натискання, тому текст, який ще готується, передаємо обіцянкою.
+    if (value instanceof Promise) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': value.then(text => {
+      if (copy !== latestCopy) throw new Error('Superseded by a newer copy.')
+      return text
+    }) })])
+    else await navigator.clipboard.writeText(String(value ?? ''))
     return true
-  } catch { return false }
+  } catch {
+    // Новіше копіювання вже в буфері: старе просто відкидаємо, це не помилка.
+    return copy !== latestCopy
+  }
 }
 
 const defaultCopyFieldIds: Record<string, string> = { tasks: 'code', journal: 'text' }
