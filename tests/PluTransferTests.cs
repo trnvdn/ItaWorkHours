@@ -262,6 +262,26 @@ public sealed class PluTransferTests : IAsyncLifetime
         Assert.Empty(ita.Adds);
     }
 
+    [Theory]
+    [InlineData("", "немає замовлення")]
+    [InlineData("8-МЗ  ", "замовлення 8-МЗ")]
+    [InlineData(null, "не знайшла задачу")]
+    public async Task Unusable_order_is_never_sent(string? order, string reason)
+    {
+        await Entry("a");
+        ita.Orders[1001] = order;
+        Assert.Contains(reason, (await Plan("a")).Rows[0].Reason);
+        Assert.Equal(PluTransferRow.NotSent, (await Transfer("a", force: true)).State);
+        Assert.Empty(ita.Adds);
+    }
+
+    [Fact]
+    public async Task Order_is_shown_before_sending()
+    {
+        await Entry("a");
+        Assert.Equal("2244-13-7", (await Plan("a")).Rows[0].Order);
+    }
+
     [Fact]
     public async Task Line_breaks_count_as_two_characters()
     {
@@ -333,6 +353,7 @@ public sealed class PluTransferTests : IAsyncLifetime
         public List<Row> Rows { get; } = [];
         public List<string> Adds { get; } = [];
         public Dictionary<int, string> WorkLogNames { get; } = [];
+        public Dictionary<int, string?> Orders { get; } = [];
         public Func<(HttpStatusCode Status, string Body)>? Reply { get; set; }
         public Func<Task>? Wait { get; set; }
         public Action? AfterAdd { get; set; }
@@ -352,6 +373,12 @@ public sealed class PluTransferTests : IAsyncLifetime
                 var code = JsonDocument.Parse(body).RootElement.GetProperty("taskCode").GetInt32();
                 return WorkLogNames.TryGetValue(code, out var name)
                     ? Json(JsonSerializer.Serialize(new { code, title = "Назва", type = "internal", taskType = 0, workLogName = name })) : new(HttpStatusCode.NotFound);
+            }
+            if (path == "_PLUEDITOR_GETPLD")
+            {
+                var code = int.Parse(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri.Query)["kpld"]!);
+                var order = Orders.GetValueOrDefault(code, "2244-13-7 ");
+                return Json(order is null ? "[]" : JsonSerializer.Serialize(new[] { new { kpld = code, npld = "Назва", pldObjCode = "OBJ", pldKzaj = order } }));
             }
             if (path == "_PLUEDITOR_GET")
             {
