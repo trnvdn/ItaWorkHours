@@ -12,8 +12,9 @@ import { ShortcutEditor } from './ShortcutEditor'
 import { ItaSettingsEditor } from './ItaSettingsEditor'
 import { PluCompare } from './PluCompare'
 import { copyText } from './clipboard'
-import { itaPrefix, pluJournalReady, pluPrefix, pluText, prefixUnknown } from './plu'
-import type { ItaTask, JournalText } from './plu'
+import { activeTransfer, itaPrefix, pluJournalReady, pluPrefix, pluText, prefixUnknown } from './plu'
+import { PluTransferDialog } from './PluTransfer'
+import type { ItaTask, JournalText, PluTransfer } from './plu'
 import { bindingLabel, canInvokeWhileTyping, findShortcut, resolveBindings } from './shortcuts'
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
@@ -279,6 +280,8 @@ export default function App() {
   const [revealCount, setRevealCount] = useState(0)
   const [settings, setSettings] = useState(false)
   const [pluOpen, setPluOpen] = useState(false)
+  const [transfers, setTransfers] = useState<PluTransfer[]>([])
+  const [transferId, setTransferId] = useState<string | null>(null)
   const [appearancePreview, setAppearancePreview] = useState<Appearance | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [peek, setPeek] = useState(false)
@@ -304,7 +307,13 @@ export default function App() {
     return () => clearInterval(timer)
   }, [])
 
+  async function refreshTransfers() {
+    // Без протоколу лише немає підказок: повторне перенесення забороняє сервер.
+    const rows = await request<PluTransfer[]>('/ita/plu/transfers').catch(() => null)
+    if (rows) setTransfers(rows)
+  }
   const refreshWorkspace = useEffectEvent(async (signal: AbortSignal, showError: boolean) => {
+    void refreshTransfers()
     try {
       while (!signal.aborted) {
         const revision = workspaceRevision.current
@@ -361,7 +370,7 @@ export default function App() {
   const filtered = workspace && entity && view
     ? selectEntries(entity, view, workspace.preferences.search ? search : '', workspace, today(instant)) : []
   const selectedEntry = filtered.find(item => item.id === selectedEntryId)
-  const dialogOpen = !!(schema || viewDraft || draft || settings || pluOpen)
+  const dialogOpen = !!(schema || viewDraft || draft || settings || pluOpen || transferId)
   const compactWidth = workspace?.preferences.compactWidth ?? false
   useLayoutEffect(() => {
     if (dialogOpen) return
@@ -717,7 +726,7 @@ export default function App() {
             </div>
           </div>
           <WorkspaceTable key={entity.id + '/' + view.id} entity={entity} view={view} workspace={workspace} entries={filtered} allCount={records.length}
-            selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable} copyRef={copyRow} copyJournal={copyJournal}
+            selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable} copyRef={copyRow} copyJournal={copyJournal} transfer={pluJournalReady(entity) ? setTransferId : undefined}
             saveWidth={(fieldId, width) => void saveTableLayout({ viewKey: entity.id + '/' + view.id, fieldId, width })}
             create={() => create()} edit={edit} saveInline={async (values, entry) => {
               const saved = await saveEntry(entity, values, entry)
@@ -743,8 +752,11 @@ export default function App() {
         setViewIds(current => ({ ...current, [entity.id]: remove ? views[0].id : updated.id }))
         setViewDraft(null)
       }} />}
-    {pluOpen && <PluCompare workspace={workspace} close={() => setPluOpen(false)} edit={edit} journalText={journalText} />}
+    {pluOpen && <PluCompare workspace={workspace} close={() => setPluOpen(false)} edit={edit} journalText={journalText}
+      transfers={transfers} refresh={() => void refreshTransfers()} />}
     {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)} createTask={saveEntry} journalText={journalText}
+      linked={transfers.find(row => row.recordId === draft.entry?.id && activeTransfer(row))}
+      transfer={pluJournalReady(draft.entity) ? id => { setDraft(null); setTransferId(id) } : undefined}
       save={async values => {
         const saved = await saveEntry(draft.entity, values, draft.entry)
         if (!draft.entry && draft.entity.id !== entity.id) {
@@ -769,6 +781,8 @@ export default function App() {
         setDraft(null)
         setNotice(deleted.size > 1 ? 'Видалено записів: ' + deleted.size : 'Запис видалено')
       }} />}
+    {transferId && <PluTransferDialog workspace={workspace} transfers={transfers} recordIds={[transferId]} close={() => setTransferId(null)}
+      refresh={() => void refreshTransfers()} />}
     {settings && <PreferencesDialog preferences={workspace.preferences} previewAppearance={setAppearancePreview} close={() => {
       setAppearancePreview(null)
       setSettings(false)

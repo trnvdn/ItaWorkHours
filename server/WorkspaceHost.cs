@@ -23,6 +23,8 @@ public static class WorkspaceHost
         builder.Services.AddItaClient(PluClient.ClientName, "https://webclient.it-enterprise.com/ws/api/");
         builder.Services.AddSingleton<ItaClient>();
         builder.Services.AddSingleton<PluClient>();
+        builder.Services.AddSingleton<PluTransferGate>();
+        builder.Services.AddScoped<PluTransfers>();
 
         var app = builder.Build();
         if (assets is null)

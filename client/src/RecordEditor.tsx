@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, FileText, Search, Trash2 } from 'lucide-react'
+import { Check, Copy, FileText, Search, Send, Trash2 } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { ErrorNotice, Modal, ValueInput } from './components'
 import { itaPrefix, pluPrefix } from './plu'
-import type { ItaTask, JournalText } from './plu'
+import type { ItaTask, JournalText, PluTransfer } from './plu'
 import { PluTaskPicker } from './PluTaskPicker'
 import { RelationSelect } from './RelationSelect'
 import { displayValue, durationText, entryTitle, getValue, isBlank, request, unavailableHint } from './model'
@@ -12,11 +12,12 @@ import type { DeleteOption, DeleteReferences, DurationFormat, Entity, Entry, Fie
 
 export type Draft = { entity: Entity; entry?: Entry; values: Values; confirmDelete?: boolean }
 
-export function RecordEditor({ draft, workspace, close, save, remove, duplicate, createTask, journalText, title }: {
+export function RecordEditor({ draft, workspace, close, save, remove, duplicate, createTask, journalText, transfer, linked, title }: {
   draft: Draft; workspace: Workspace; close: () => void; save: (values: Values) => Promise<void>
   remove?: (option?: DeleteOption) => Promise<void>; duplicate?: (values: Values) => void
   createTask?: (entity: Entity, values: Values) => Promise<Entry>
   journalText?: JournalText
+  transfer?: (id: string) => void; linked?: PluTransfer
   title?: string
 }) {
   const [values, setValues] = useState(draft.values)
@@ -143,6 +144,8 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
     <form onSubmit={event => { event.preventDefault(); if (!confirmDelete) void run(() => save(values)) }}>
       <div className="modal-body editor-stack">
         <div className="muted">{draft.entity.definition.name}</div>
+        {linked && <p className="palette-warning">{linked.pluId != null ? 'Запис перенесено, рядок PLU №' + linked.pluId + '. Зміни тут і видалення в ITA не потраплять.'
+          : 'Результат перенесення цього запису невідомий. З’ясуйте його в історії перенесень, перш ніж змінювати запис.'}</p>}
         <ErrorNotice error={error} />
         {lookupNotice && <p className="muted" role="status">{lookupNotice}</p>}
         {confirmDelete && draft.entry && <DeleteConfirm entry={draft.entry} workspace={workspace} busy={busy} remove={remove}
@@ -182,6 +185,8 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
         {draft.entry && !confirmDelete && <div className="footer-tools">
           {workspace.preferences.duplicate && duplicate && <button className="button soft icon" type="button" aria-label="Дублювати" disabled={busy || lookingUp}
             onClick={() => duplicate(values)}><Copy size={16} /></button>}
+          {transfer && !linked && <button className="button soft" type="button" disabled={busy || lookingUp || values !== draft.values}
+            title={values !== draft.values ? 'Спершу збережіть зміни' : undefined} onClick={() => transfer(draft.entry!.id)}><Send size={15} /> Перенести в ITA</button>}
           <button className="button ghost icon danger" type="button" aria-label="Видалити запис" disabled={busy || lookingUp}
             onClick={() => setConfirmDelete(true)}><Trash2 size={17} /></button>
         </div>}

@@ -9,6 +9,26 @@ export type PluDay = { date: string; from: string; to?: string | null; total?: s
 export type PluJournal = { userName: string; entries: PluEntry[]; skipped: number; days: PluDay[]; daysError?: string | null }
 export type PluTask = { code: string; title: string; objectCode: string; orderCode: string }
 
+export type PluDraft = { date: string; from: string; to: string; code: number; text: string; place: string }
+export type PluTransfer = {
+  id: string; batchId: string; recordId: string; state: keyof typeof transferStates; draft?: PluDraft | null
+  pluId?: number | null; message?: string | null; createdAt: string; checkedAt?: string | null
+}
+
+export const pluPlaces = { Д: 'робота вдома', К: 'відрядження', Г: 'готель', Я: 'інше' } as const
+export const transferStates = {
+  sending: { label: 'Надсилається', tone: 'amber' },
+  created: { label: 'Створено', tone: 'green' },
+  unverified: { label: 'Створено, не звірено', tone: 'amber' },
+  unknown: { label: 'Результат невідомий', tone: 'amber' },
+  refused: { label: 'Не створено', tone: 'purple' },
+  notSent: { label: 'Не надіслано', tone: 'purple' },
+  skipped: { label: 'Пропущено', tone: 'blue' },
+  dismissed: { label: 'Знято', tone: 'blue' },
+} as const
+/** Рядок у PLU є або може бути, тож переносити запис удруге не можна. */
+export const activeTransfer = (row: PluTransfer) => row.state === 'sending' || row.state === 'created' || row.state === 'unverified' || row.state === 'unknown'
+
 export const maxPluText = 254
 export const pluStatuses = {
   match: { label: 'Є в PLU', tone: 'green' },
@@ -88,17 +108,19 @@ function problems(row: Local) {
  * Зіставляє записи журналу за період із рядками PLU. Кожен рядок PLU відповідає щонайбільше одному запису.
  * Тип роботи не порівнюється: ITA його не повертає.
  */
-export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, to: string): PluComparison {
+export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, to: string, transfers: PluTransfer[] = []): PluComparison {
   const tasks = new Map(workspace.records.filter(row => row.entityId === 'tasks').map(row => [row.id, row]))
   const locals = workspace.records.filter(row => row.entityId === 'journal').map(row => localRow(row, tasks))
     .filter(row => row.date >= from && row.date <= to)
     .sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from) || a.entry.id.localeCompare(b.entry.id))
   const free = new Set(plu)
   const found = new Map<Local, { plu: PluEntry; note?: string }>()
+  const attempts = new Map(transfers.filter(activeTransfer).map(row => [row.recordId, row]))
+  const linked = new Set(locals.filter(row => attempts.get(row.entry.id)?.pluId != null))
 
   function pair(note: string | undefined, same: (row: Local, item: PluEntry) => boolean) {
     for (const row of locals) {
-      if (found.has(row)) continue
+      if (found.has(row) || linked.has(row)) continue
       for (const item of free) {
         if (item.date !== row.date || !same(row, item)) continue
         found.set(row, { plu: item, note })
@@ -110,6 +132,14 @@ export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, 
   const time = (row: Local, item: PluEntry) => row.from === item.from && row.to === item.to
   const code = (row: Local, item: PluEntry) => row.code === String(item.code)
   const bare = (row: Local, item: PluEntry) => normalize(withoutAppealLink(row.text)) === normalize(withoutAppealLink(item.text))
+  for (const row of linked) {
+    const item = plu.find(entry => entry.id === attempts.get(row.entry.id)?.pluId)
+    if (!item) continue
+    const same = item.date === row.date && time(row, item) && code(row, item) && bare(row, item)
+    found.set(row, { plu: item, note: same ? undefined : 'Запис змінено після перенесення.' })
+    free.delete(item)
+  }
+  const changed = new Set([...found.keys()].filter(row => found.get(row)?.note))
   pair(undefined, (row, item) => time(row, item) && code(row, item) && normalize(row.text) === normalize(item.text))
   pair('Опис відрізняється лише посиланням на звернення на початку.', (row, item) => {
     const [own, other] = [appealLink.exec(row.text)?.[1], appealLink.exec(item.text)?.[1]]
@@ -131,9 +161,12 @@ export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, 
     if (pairing) {
       const notes = pairing.note ? [pairing.note] : []
       if (row.entry.values.entryFromA === true) notes.push('Тип «А» звірте в ITA: застосунок його не бачить.')
-      return { ...base, plu: pairing.plu, notes, status: matched.has(row) ? 'match' : 'differs' }
+      return { ...base, plu: pairing.plu, notes, status: matched.has(row) && !changed.has(row) ? 'match' : 'differs' }
     }
+    if (linked.has(row)) return { ...base, status: 'differs', notes: ['Рядок №' + attempts.get(row.entry.id)?.pluId + ' створено, але в PLU його не видно.'] }
     const notes = problems(row)
+    if (attempts.has(row.entry.id)) notes.push('Результат перенесення невідомий: з’ясуйте його в історії перенесень.')
+    else if (row.entry.values.transferred === true) notes.push('Позначено «Передано в ITA», але рядка в PLU не знайдено.')
     const overlaps = [
       ...plu.filter(item => crosses(row, item)).map(item => 'Перетин із PLU ' + item.from + '–' + item.to + ', задача ' + item.code + '.'),
       ...locals.filter(other => other !== row && crosses(row, other)).map(other => 'Перетин у журналі ' + other.from + '–' + other.to + '.'),

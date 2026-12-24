@@ -2,17 +2,20 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace ItaWorkHours;
 
 internal sealed record PluEntry(long Id, string Date, string From, string To, int Code, string Text,
     string ObjectCode, string OrderCode, string Place);
+internal sealed record PluDraft(string Date, string From, string To, int Code, string Text, string Place);
+internal sealed record PluAdded(string State, long? Id, string? Message);
 internal sealed record PluDay(string Date, string From, string? To, string? Total);
 internal sealed record PluTask(string Code, string Title, string ObjectCode, string OrderCode);
 internal sealed record PluJournal(string UserName, PluEntry[] Entries, int Skipped, PluDay[] Days, string? DaysError);
 
-/// <summary>Читання журналу PLU через мобільні розрахунки PluEditor. Методів запису тут навмисно немає.</summary>
-internal sealed class PluClient(IHttpClientFactory factory, Func<ItaCredentials> loadCredentials) : IDisposable
+/// <summary>Журнал PLU через мобільні розрахунки PluEditor.</summary>
+internal sealed partial class PluClient(IHttpClientFactory factory, Func<ItaCredentials> loadCredentials) : IDisposable
 {
     public const string ClientName = "PLU";
     public const int MaxDays = 62;
@@ -22,13 +25,65 @@ internal sealed class PluClient(IHttpClientFactory factory, Func<ItaCredentials>
     public async Task<PluJournal> Journal(DateOnly from, DateOnly to, CancellationToken cancellationToken)
     {
         var period = $"dateFrom={from:yyyy-MM-dd}&dateTo={to:yyyy-MM-dd}";
-        var (rows, userName) = await Read<EntryRow>("_PLUEDITOR_GET?" + period, cancellationToken);
-        var entries = rows.Select(ToEntry).OfType<PluEntry>().OrderBy(entry => entry.Date, StringComparer.Ordinal)
-            .ThenBy(entry => entry.From, StringComparer.Ordinal).ThenBy(entry => entry.Id).ToArray();
+        var (entries, skipped, userName) = await Entries(from, to, cancellationToken);
         // Не паралельно: із хибним паролем два запити означали б дві невдалі спроби входу.
         var (days, error) = await Days(period, cancellationToken);
-        return new(userName, entries, rows.Length - entries.Length, days, error);
+        return new(userName, entries, skipped, days, error);
     }
+
+    public async Task<(PluEntry[] Entries, int Skipped, string UserName)> Entries(DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    {
+        var (rows, userName) = await Read<EntryRow>($"_PLUEDITOR_GET?dateFrom={from:yyyy-MM-dd}&dateTo={to:yyyy-MM-dd}", cancellationToken);
+        var entries = rows.Select(ToEntry).OfType<PluEntry>().OrderBy(entry => entry.Date, StringComparer.Ordinal)
+            .ThenBy(entry => entry.From, StringComparer.Ordinal).ThenBy(entry => entry.Id).ToArray();
+        return (entries, rows.Length - entries.Length, userName);
+    }
+
+    /// <summary>
+    /// Створює рядок PLU. Запит надсилається рівно один раз: повтор після збою міг би створити дубль.
+    /// Усе, крім чіткого успіху та двох відмов, які ITA дає до запису, означає невідомий результат.
+    /// </summary>
+    public async Task<PluAdded> Add(PluDraft draft)
+    {
+        using var client = factory.CreateClient(ClientName);
+        ItaLogin login;
+        try
+        {
+            var credentials = session.Credentials();
+            login = session.Cached(credentials) ?? await session.Login(client, credentials, null, CancellationToken.None);
+        }
+        catch (WorkspaceException error) { return new(PluTransferRow.NotSent, null, error.Message); }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            return new(PluTransferRow.NotSent, null, "Не вдалося увійти в ITA. Запис не надіслано.");
+        }
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "_PLUEDITOR_ADD")
+            {
+                Content = JsonContent.Create(new { Record = new { date = draft.Date, time_from = draft.From, time_to = draft.To, kpld = draft.Code,
+                    description = draft.Text.ReplaceLineEndings("\r\n"), placeWork = draft.Place } }, options: JsonSerializerOptions.Default)
+            };
+            request.Headers.Add("Ticket", login.Ticket);
+            using var response = await client.SendAsync(request);
+            if (!response.IsSuccessStatusCode) return Unclear($"ITA відповіла помилкою HTTP {(int)response.StatusCode}.");
+            var result = JsonSerializer.Deserialize<AddResponse>(await response.Content.ReadAsStringAsync(), ItaSession.Json);
+            if (result is { Success: true, Id: > 0 }) return new(PluTransferRow.Created, result.Id, null);
+            var message = Clean(result?.MessageError);
+            if (result is { Success: false } && Refusal().IsMatch(message)) return new(PluTransferRow.Refused, null, message);
+            return Unclear(message.Length == 0 ? "ITA повернула незрозумілу відповідь." : "ITA відповіла: " + message[..Math.Min(message.Length, 300)]);
+        }
+        catch (OperationCanceledException) { return Unclear("ITA не відповіла вчасно."); }
+        catch (HttpRequestException) { return Unclear("Зв’язок з ITA обірвався."); }
+        catch (JsonException) { return Unclear("ITA повернула незрозумілу відповідь."); }
+
+        static PluAdded Unclear(string reason) => new(PluTransferRow.Unknown, null, reason + " Рядок міг створитися.");
+    }
+
+    // Лише ці дві відмови ITA повертає до створення рядка.
+    [GeneratedRegex(@"\A(?:Не задано ID PLD для коригування|Неможливо добавити за вказаний період, т\.я\. PLU закрито до [0-9.:/ -]+)\z")]
+    private static partial Regex Refusal();
 
     public async Task<PluTask[]> Tasks(string? query, CancellationToken cancellationToken)
     {
@@ -148,6 +203,7 @@ internal sealed class PluClient(IHttpClientFactory factory, Func<ItaCredentials>
     private sealed record EntryRow(long Id, [property: JsonPropertyName("time_from")] string? TimeFrom,
         [property: JsonPropertyName("time_to")] string? TimeTo, string? Date, int Kpld, string? ObjCode, string? KzajCode,
         string? Description, string? PlaceWork);
+    private sealed record AddResponse(bool? Success, long? Id, string? MessageError);
     private sealed record DayRow(string? DateFrom, string? DateTo, string? TotalTime);
     private sealed record TaskRow(int Kpld, string? Npld, string? PldObjCode, string? PldKzaj);
 }
@@ -165,6 +221,17 @@ internal static class PluApi
         });
         plu.MapGet("/tasks", async (string? q, PluClient client, CancellationToken cancellationToken) =>
             q?.Length > 200 ? throw new WorkspaceException("Запит задовгий.") : Results.Ok(await client.Tasks(q, cancellationToken)));
+
+        plu.MapGet("/transfers", async (PluTransfers transfers) => Results.Ok(await transfers.List()));
+        plu.MapPost("/transfers/plan", async (PluPlanInput input, PluTransfers transfers, CancellationToken cancellationToken) =>
+            Results.Ok(await transfers.Plan(input.RecordIds, input.Place, cancellationToken)));
+        plu.MapPost("/transfers", async (PluSendInput input, PluTransfers transfers, CancellationToken cancellationToken) =>
+            Results.Ok(await transfers.Send(input, cancellationToken)));
+        plu.MapPost("/transfers/skipped", async (PluSkippedInput input, PluTransfers transfers) => Results.Ok(await transfers.Skip(input)));
+        plu.MapPost("/transfers/{id}/refresh", async (string id, PluTransfers transfers) => Results.Ok(await transfers.Refresh(id)));
+        plu.MapPost("/transfers/{id}/check", async (string id, PluTransfers transfers) => Results.Ok(await transfers.Check(id)));
+        plu.MapPost("/transfers/{id}/resolve", async (string id, PluResolveInput input, PluTransfers transfers) =>
+            Results.Ok(await transfers.Resolve(id, input.PluId)));
     }
 
     private static bool Date(string? value, out DateOnly date) =>
