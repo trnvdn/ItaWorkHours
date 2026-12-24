@@ -84,13 +84,15 @@ export function pluJournalReady(journal?: Entity) {
 
 const mainZone = 'Europe/Kyiv'
 
-/** PLU веде київський час. Переведення вмикає подання журналу з цільовим київським поясом. Без нього час лишається як є. */
+/** У PLU завжди київський час. Пояс журналу задає його подання, що переводить час у київський, інакше це пояс комп’ютера. Null означає, що журнал і так ведеться за Києвом. */
 export function pluZone(workspace: Workspace): ViewTimeZone | null {
   const views = workspace.entities.find(entity => entity.id === 'journal')?.definition.views
-  return views?.find(view => view.timeZone?.target === mainZone && view.timeZone.source !== mainZone)?.timeZone ?? null
+  const source = views?.find(view => view.timeZone?.target === mainZone && view.timeZone.source !== mainZone)?.timeZone?.source
+    ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  return source === mainZone || source === 'Europe/Kiev' ? null : { source, target: mainZone }
 }
 
-/** Чий час видно в колонках подання. Без налаштованого переведення підпис зайвий. */
+/** Чий час видно в колонках подання. Коли журнал ведеться за Києвом, підпис зайвий. */
 export function shownZone(workspace: Workspace, entity: Entity, view: View) {
   if (view.timeZone && view.timeZone.source !== view.timeZone.target) return { id: view.timeZone.target, main: view.timeZone.target === mainZone }
   const zone = entity.id === 'journal' ? pluZone(workspace) : null
