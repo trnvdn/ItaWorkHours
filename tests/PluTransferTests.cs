@@ -249,13 +249,13 @@ public sealed class PluTransferTests : IAsyncLifetime
         var plan = (await Service().Plan(ids, "Д", zone, default)).Rows.ToDictionary(row => row.RecordId);
 
         string?[] expected = ["Уже позначено", "«А»", "немає числового коду", "початок або кінець", "пізніше", "порожній", "має 255 символів", null,
-            "Перетин із записом журналу 04:20–04:50", "уже є в PLU: №60", "з іншим часом: 10:00–10:10", null, "Не вдалося перевірити задачу", null];
+            "Перетин із записом журналу 04:20–04:50", "уже є в PLU: №60", "час не збігається: 10:00–10:10", null, "Не вдалося перевірити задачу", null];
         foreach (var (id, reason) in ids.Zip(expected))
         {
             if (reason is null) Assert.Null(plan[id].Reason);
             else Assert.Contains(reason, plan[id].Reason);
         }
-        Assert.Equal(["exists", "problem", "overlap", "exists", "overlap", null],
+        Assert.Equal(["exists", "problem", "overlap", "exists", "exists", null],
             new[] { "transferred", "fromA", "cross1", "exists", "moved", "fits" }.Select(id => plan[id].Kind));
         Assert.Equal("опис", plan["inner-entry"].Draft!.Text);
         Assert.StartsWith("https://support.it-enterprise.com/InnerTaskDetails", plan["inner-link"].Draft!.Text);
@@ -376,16 +376,25 @@ public sealed class PluTransferTests : IAsyncLifetime
         await Entry("inside", "13:30", "14:30");
         Assert.Null((await Plan("after")).Rows[0].Reason);
         Assert.Contains("Перетин із PLU 13:00–15:30", (await Plan("inside")).Rows[0].Reason);
-        // Рядок із тими самими годинами, що в журналі, внесли без переведення.
-        ita.Rows.Add(new(51, "2026-12-22", "17:00", "18:00", 1001, "інше", "Д"));
-        await Entry("raw", "17:00", "18:00");
-        await Entry("before", "16:30", "16:50");
-        var raw = (await Plan("before")).Rows[0];
-        Assert.Equal("overlap", raw.Kind);
-        Assert.Contains("внесено за місцевим часом", raw.Reason);
-        Assert.DoesNotContain("місцевим", (await Plan("inside")).Rows[0].Reason);
         zone = "немає";
         await Assert.ThrowsAsync<WorkspaceException>(() => Plan("after"));
+    }
+
+    [Fact]
+    public async Task Same_work_with_other_time_is_already_in_plu()
+    {
+        zone = "Europe/Prague";
+        ita.Rows.Add(new(60, "2026-12-22", "13:00", "15:30", 1001, "робота", "Д"));
+        await Entry("full", "13:00", "14:30", text: "робота");
+        var full = (await Plan("full")).Rows[0];
+        Assert.Equal(("exists", "Запис уже є в PLU, але час не збігається: 13:00–15:30."), (full.Kind, full.Reason));
+
+        // Той самий опис удруге за день: наявний рядок належить іншому запису й цьому не заважає.
+        await Entry("morning", "12:00", "14:30", text: "робота");
+        await Change("full", "start", "2026-12-22T16:00");
+        await Change("full", "end", "2026-12-22T17:00");
+        Assert.Null((await Plan("full")).Rows[0].Reason);
+        Assert.Contains("уже є в PLU: №60", (await Plan("morning")).Rows[0].Reason);
     }
 
     [Fact]

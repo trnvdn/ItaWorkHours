@@ -1,5 +1,5 @@
 import { wallTime } from './timeInput'
-import { convertViewTime, zoneName } from './viewTimeZone'
+import { convertViewTime } from './viewTimeZone'
 import type { ViewTimeZone } from './viewTimeZone'
 import type { Entity, Entry, Value, View, Workspace } from './model'
 
@@ -35,13 +35,13 @@ export const maxPluText = 254
 export const pluStatuses = {
   match: { label: 'Є в PLU', tone: 'green' },
   differs: { label: 'Відрізняється', tone: 'amber' },
-  overlap: { label: 'Перетин', tone: 'amber' },
-  blocked: { label: 'Потребує уваги', tone: 'red' },
+  blocked: { label: 'Помилка в записі', tone: 'red' },
   missing: { label: 'Немає в PLU', tone: 'blue' },
 } as const
 export type PluStatus = keyof typeof pluStatuses
-export type PluRow = { entry: Entry; date: string; from: string; to: string; code: string; text: string; status: PluStatus; notes: string[]; plu?: PluEntry; own: OwnTime | null }
+export type PluRow = { entry: Entry; date: string; from: string; to: string; code: string; text: string; status: PluStatus; notes: PluNote[]; plu?: PluEntry; own: OwnTime | null }
 export type OwnTime = { date: string; from: string; to: string }
+export type PluNote = { text: string; tone?: 'red' | 'amber' }
 export type PluExtra = { plu: PluEntry; note?: string }
 export type PluComparison = { rows: PluRow[]; extras: PluExtra[] }
 
@@ -136,6 +136,7 @@ function problems(row: Local) {
 
 /**
  * Зіставляє записи журналу за період із рядками PLU. Кожен рядок PLU відповідає щонайбільше одному запису.
+ * Запис упізнається передусім за описом і задачею, а час лише порівнюється, за київським поясом.
  * Тип роботи не порівнюється: ITA його не повертає.
  */
 export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, to: string): PluComparison {
@@ -145,56 +146,67 @@ export function comparePlu(workspace: Workspace, plu: PluEntry[], from: string, 
     .filter(row => row.date >= from && row.date <= to)
     .sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from) || a.entry.id.localeCompare(b.entry.id))
   const free = new Set(plu)
-  const found = new Map<Local, { plu: PluEntry; note?: string }>()
+  const found = new Map<Local, PluEntry>()
+  const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3))
 
-  function pair(note: string | undefined, same: (row: Local, item: PluEntry) => boolean) {
+  function pair(same: (row: Local, item: PluEntry) => boolean) {
     for (const row of locals) {
       if (found.has(row)) continue
-      for (const item of free) {
-        if (item.date !== row.date || !same(row, item)) continue
-        found.set(row, { plu: item, note })
-        free.delete(item)
-        break
-      }
+      // Однаковий опис може повторюватися за день, тож береться найближчий за часом рядок.
+      const [item] = [...free].filter(entry => entry.date === row.date && same(row, entry))
+        .sort((a, b) => Math.abs(minutes(a.from) - minutes(row.from)) - Math.abs(minutes(b.from) - minutes(row.from)))
+      if (!item) continue
+      found.set(row, item)
+      free.delete(item)
     }
   }
   const time = (row: Local, item: PluEntry) => row.from === item.from && row.to === item.to
   const code = (row: Local, item: PluEntry) => row.code === String(item.code)
-  const bare = (row: Local, item: PluEntry) => normalize(withoutAppealLink(row.text)) === normalize(withoutAppealLink(item.text))
-  pair(undefined, (row, item) => time(row, item) && code(row, item) && normalize(row.text) === normalize(item.text))
-  pair('Опис відрізняється лише посиланням на звернення на початку.', (row, item) => {
+  const bare = (row: Local, item: PluEntry) => !!row.text.trim() && normalize(withoutAppealLink(row.text)) === normalize(withoutAppealLink(item.text))
+  const link = (row: Local, item: PluEntry) => {
     const [own, other] = [appealLink.exec(row.text)?.[1], appealLink.exec(item.text)?.[1]]
-    return time(row, item) && code(row, item) && bare(row, item) && (!own || !other || own === other)
-  })
-  const matched = new Set(found.keys())
-  pair('Посилання на інше звернення.', (row, item) => time(row, item) && code(row, item) && bare(row, item))
-  const ownHours = (row: Local, item: PluEntry) => !!row.own && row.own.from === item.from && row.own.to === item.to && code(row, item)
-  const ownNote = zone ? 'У PLU внесено місцевий час (' + zoneName(zone.source) + '), а не київський.' : ''
-  pair(ownNote, (row, item) => ownHours(row, item) && bare(row, item))
-  pair('Інший опис.', (row, item) => time(row, item) && code(row, item))
-  pair(ownNote + ' Інший опис.', ownHours)
-  pair('Інша задача.', time)
-  pair('Інший час.', (row, item) => code(row, item) && !!row.text.trim() && bare(row, item))
+    return !own || !other || own === other
+  }
+  pair((row, item) => time(row, item) && code(row, item) && normalize(row.text) === normalize(item.text))
+  pair((row, item) => time(row, item) && code(row, item) && bare(row, item) && link(row, item))
+  pair((row, item) => code(row, item) && bare(row, item))
+  pair((row, item) => time(row, item) && bare(row, item))
+  pair(bare)
+  pair((row, item) => time(row, item) && code(row, item))
 
-  const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3))
+  function differences(row: Local, item: PluEntry) {
+    const notes: PluNote[] = []
+    if (!time(row, item)) notes.push({ tone: 'amber', text: 'Час не збігається: у PLU ' + item.from + '–' + item.to + '.' })
+    if (!code(row, item)) notes.push({ tone: 'amber', text: 'Задача не збігається: у PLU ' + item.code + '.' })
+    if (!bare(row, item)) notes.push({ tone: 'amber', text: 'Опис не збігається: у PLU «' + item.text.trim() + '».' })
+    else if (!link(row, item)) notes.push({ tone: 'amber', text: 'Посилання на звернення не збігається: у PLU ' + appealLink.exec(item.text)?.[1] + '.' })
+    return notes
+  }
   const crosses = (a: { date: string; from: string; to: string }, b: { date: string; from: string; to: string }) =>
     a.date === b.date && !!a.from && !!a.to && !!b.from && !!b.to && minutes(a.from) < minutes(b.to) && minutes(b.from) < minutes(a.to)
 
   const rows = locals.map((row): PluRow => {
     const base = { entry: row.entry, own: row.own, date: row.date, from: row.from, to: row.to, code: row.code, text: row.text }
-    const pairing = found.get(row)
-    if (pairing) {
-      const notes = pairing.note ? [pairing.note] : []
-      if (row.entry.values.entryFromA === true) notes.push('Тип «А» звірте в ITA: застосунок його не бачить.')
-      return { ...base, plu: pairing.plu, notes, status: matched.has(row) ? 'match' : 'differs' }
+    const item = found.get(row)
+    if (item) {
+      const notes = differences(row, item)
+      const status = notes.some(note => note.tone) ? 'differs' : 'match'
+      if (row.entry.values.entryFromA === true) notes.push({ text: 'Тип «А» звірте в ITA: застосунок його не бачить.' })
+      return { ...base, plu: item, notes, status }
     }
-    const notes = problems(row)
-    if (row.entry.values.transferred === true) notes.push('Позначено «Передано в ITA», але рядка в PLU не знайдено.')
-    const overlaps = [
-      ...plu.filter(item => crosses(row, item)).map(item => 'Перетин із PLU ' + item.from + '–' + item.to + ', задача ' + item.code + '.'),
-      ...locals.filter(other => other !== row && crosses(row, other)).map(other => 'Перетин у журналі ' + other.from + '–' + other.to + '.'),
-    ]
-    return { ...base, notes: [...notes, ...overlaps], status: notes.length ? 'blocked' : overlaps.length ? 'overlap' : 'missing' }
+    const inJournal = locals.filter(other => other !== row && crosses(row, other)).map((other): PluNote => ({ tone: 'amber',
+      text: 'Перетин у журналі ' + other.from + '–' + other.to + (other.code ? ', ' + (other.code === row.code ? 'та сама задача' : 'задача ' + other.code) : '') + '.' }))
+    // Рядок із цими годинами й задачею вже зіставлено з іншим записом: у журналі, схоже, дубль.
+    if (plu.some(other => other.date === row.date && time(row, other) && code(row, other)))
+      return { ...base, status: 'differs', notes: [{ tone: 'amber', text: 'Ця задача на цей час у PLU вже є, але з описом іншого запису журналу.' }, ...inJournal] }
+    const errors = problems(row)
+    return { ...base, status: errors.length ? 'blocked' : 'missing', notes: [
+      ...errors.map((text): PluNote => ({ tone: 'red', text })),
+      ...row.entry.values.transferred === true ? [{ tone: 'red', text: 'Позначено «Передано в ITA», але в PLU за цей день такого запису немає.' } as const] : [],
+      ...plu.filter(other => crosses(row, other)).map((other): PluNote => ({ tone: 'amber',
+        text: 'Перетин із PLU ' + other.from + '–' + other.to + ', ' + (code(row, other) ? 'та сама задача' : 'задача ' + other.code) + '.' })),
+      ...inJournal,
+    ] }
   })
 
   const twin = (a: PluEntry, b: PluEntry) => a !== b && a.date === b.date && a.from === b.from && a.to === b.to && a.code === b.code && normalize(a.text) === normalize(b.text)

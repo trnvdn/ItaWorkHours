@@ -154,20 +154,16 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
                 gate.Accounts[userName] = true;
             }
             foreach (var (id, draft) in drafts)
-                if (PluReason(draft, entries, IsOwnTime) is { } reason) reasons.TryAdd(id, reason);
+                if (PluReason(draft, entries.Where(entry => !BelongsToOther(id, entry)).ToArray(), entries) is { } reason) reasons.TryAdd(id, reason);
         }
         return new(userName, selected.Select(row => new PluPlanRow(row.Record.Id, row.Record.Version,
             drafts.GetValueOrDefault(row.Record.Id), orders.GetValueOrDefault(row.Record.Id), periods.GetValueOrDefault(row.Record.Id),
             reasons.GetValueOrDefault(row.Record.Id)?.Text, reasons.GetValueOrDefault(row.Record.Id)?.Kind)).ToArray());
 
-        // Рядок PLU, внесений за місцевим часом: години ті самі, що в журналі, хоча мали б бути переведені.
-        bool IsOwnTime(PluEntry entry)
-        {
-            var same = journal.Values.Where(row => tasks.GetValueOrDefault(row.Text("task")) is { } task &&
-                Value(task, "code") == entry.Code.ToString(CultureInfo.InvariantCulture)).ToArray();
-            return same.Any(row => row.Shifted && row.Own == (entry.Date, entry.From, entry.To)) &&
-                !same.Any(row => row.Start is not null && row.End is not null && (row.Date, row.From, row.To) == (entry.Date, entry.From, entry.To));
-        }
+        // Однаковий опис може повторюватися за день: рядок, що точно відповідає іншому запису, цей запис не заступає.
+        bool BelongsToOther(string id, PluEntry entry) => journal.Values.Any(row => row.Record.Id != id && row.Start is not null && row.End is not null &&
+            (row.Date, row.From, row.To) == (entry.Date, entry.From, entry.To) && Bare(row.Text("text")) == Bare(entry.Text) &&
+            tasks.GetValueOrDefault(row.Text("task")) is { } task && Value(task, "code") == entry.Code.ToString(CultureInfo.InvariantCulture));
     }
 
     private static PluRefusal? LocalReason(Local row, RecordDto? task, IEnumerable<Local> journal)
@@ -184,17 +180,14 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         return other is null ? null : PluRefusal.Overlap($"Перетин із записом журналу {other.From}–{other.To}.");
     }
 
-    private static PluRefusal? PluReason(PluDraft draft, PluEntry[] entries, Func<PluEntry, bool> isOwnTime)
+    private static PluRefusal? PluReason(PluDraft draft, PluEntry[] own, PluEntry[] entries)
     {
-        var day = entries.Where(entry => entry.Date == draft.Date).ToArray();
-        bool SameWork(PluEntry entry) => entry.Code == draft.Code && Bare(entry.Text) == Bare(draft.Text);
-        string Note(PluEntry entry) => isOwnTime(entry) ? " Схоже, той рядок внесено за місцевим часом, а не за київським." : "";
-        if (day.FirstOrDefault(entry => SameWork(entry) && entry.From == draft.From && entry.To == draft.To) is { } same)
-            return PluRefusal.Exists($"Такий рядок уже є в PLU: №{same.Id}.");
-        if (day.FirstOrDefault(entry => string.CompareOrdinal(entry.From, draft.To) < 0 && string.CompareOrdinal(draft.From, entry.To) < 0) is { } other)
-            return PluRefusal.Overlap($"Перетин із PLU {other.From}–{other.To}, задача {other.Code}.{Note(other)}");
-        return day.FirstOrDefault(SameWork) is { } moved
-            ? PluRefusal.Overlap($"Такий самий опис уже є в PLU з іншим часом: {moved.From}–{moved.To}.{Note(moved)}") : null;
+        bool SameTime(PluEntry entry) => entry.Date == draft.Date && entry.From == draft.From && entry.To == draft.To;
+        bool SameWork(PluEntry entry) => entry.Date == draft.Date && entry.Code == draft.Code && Bare(entry.Text) == Bare(draft.Text);
+        if (entries.FirstOrDefault(entry => SameTime(entry) && SameWork(entry)) is { } same) return PluRefusal.Exists($"Такий рядок уже є в PLU: №{same.Id}.");
+        if (own.FirstOrDefault(SameWork) is { } moved) return PluRefusal.Exists($"Запис уже є в PLU, але час не збігається: {moved.From}–{moved.To}.");
+        return entries.FirstOrDefault(entry => entry.Date == draft.Date && string.CompareOrdinal(entry.From, draft.To) < 0 && string.CompareOrdinal(draft.From, entry.To) < 0) is { } other
+            ? PluRefusal.Overlap($"Перетин із PLU {other.From}–{other.To}, {(other.Code == draft.Code ? "та сама задача" : "задача " + other.Code)}.") : null;
     }
 
     // Замовлення передати не можна: ITA бере його із задачі, а якщо воно не підходить, ставить 8-МЗ без відмови.
@@ -320,16 +313,12 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         public RecordDto Record { get; } = record;
         public DateTime? Start { get; } = Moment(record, "start", source);
         public DateTime? End { get; } = Moment(record, "end", source);
-        public bool Shifted => Start is not null && End is not null && (Date, From, To) != Own;
-        /// <summary>Дата й години так, як їх записано в журналі.</summary>
-        public (string Date, string From, string To) Own => (Part("start", 0, 10), Part("start", 11, 5), Part("end", 11, 5));
         public string Date => Start!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         public string From => Start!.Value.ToString("HH:mm", CultureInfo.InvariantCulture);
         public string To => End!.Value.ToString("HH:mm", CultureInfo.InvariantCulture);
         public string Text(string field) => Record.Values.GetValueOrDefault(field) is { ValueKind: JsonValueKind.String } value ? value.GetString()! : "";
         public bool Flag(string field) => Record.Values.GetValueOrDefault(field).ValueKind == JsonValueKind.True;
 
-        private string Part(string field, int start, int length) => Value(Record, field) is { Length: 16 } value ? value.Substring(start, length) : "";
         private static DateTime? Moment(RecordDto record, string field, TimeZoneInfo source) => DateTime.TryParseExact(Value(record, field), "yyyy-MM-dd'T'HH:mm",
             CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment) && !source.IsInvalidTime(moment)
             ? TimeZoneInfo.ConvertTime(moment, source, Kyiv) : null;
