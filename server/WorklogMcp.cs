@@ -125,10 +125,8 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
             Check(replacements.Select(item => item.Id).Distinct().Count() == replacements.Length,
                 "Один запис можна замінити лише один раз у пакеті.");
         }
-        var linked = replacements.Length == 0 ? [] : await LinkedRecords(db, cancellationToken);
         foreach (var request in replacements)
         {
-            Check(!linked.Contains(request.Id), "Запис перенесено в PLU або результат його перенесення невідомий. Він захищений.");
             Check(records.TryGetValue(request.Id, out var original) && original.EntityId == mapping.JournalId &&
                 original.Version == request.Version, "Запис змінився. Перечитайте журнал.");
             var oldValues = original!.Values;
@@ -184,12 +182,6 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
         if (changed > 0) WorkspaceChanges.Notify(db);
         return WorkspaceJson.Write(result);
     }
-
-    // Базу могла ще не оновити нова версія застосунку: тоді перенесень точно не було.
-    private static async Task<HashSet<string>> LinkedRecords(WorkspaceDb db, CancellationToken cancellationToken) =>
-        await db.Database.SqlQuery<int>($"SELECT count(*) AS \"Value\" FROM sqlite_master WHERE type = 'table' AND name = 'PluTransfers'")
-            .SingleAsync(cancellationToken) == 0 ? []
-            : (await db.PluTransfers.AsNoTracking().ToListAsync(cancellationToken)).Where(row => row.Active).Select(row => row.RecordId).ToHashSet();
 
     private static Dictionary<string, JsonElement> Validate(EntityDefinition definition,
         Dictionary<string, JsonElement> values, Dictionary<string, RecordDto> records)

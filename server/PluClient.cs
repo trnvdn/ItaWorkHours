@@ -55,10 +55,10 @@ internal sealed partial class PluClient(IHttpClientFactory factory, Func<ItaCred
             var credentials = session.Credentials();
             login = session.Cached(credentials) ?? await session.Login(client, credentials, null, CancellationToken.None);
         }
-        catch (WorkspaceException error) { return new(PluTransferRow.NotSent, null, error.Message); }
+        catch (WorkspaceException error) { return new(PluTransferState.NotSent, null, error.Message); }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
         {
-            return new(PluTransferRow.NotSent, null, "Не вдалося увійти в ITA. Запис не надіслано.");
+            return new(PluTransferState.NotSent, null, "Не вдалося увійти в ITA. Запис не надіслано.");
         }
 
         try
@@ -72,16 +72,16 @@ internal sealed partial class PluClient(IHttpClientFactory factory, Func<ItaCred
             using var response = await client.SendAsync(request);
             if (!response.IsSuccessStatusCode) return Unclear($"ITA відповіла помилкою HTTP {(int)response.StatusCode}.");
             var result = JsonSerializer.Deserialize<AddResponse>(await response.Content.ReadAsStringAsync(), ItaSession.Json);
-            if (result is { Success: true, Id: > 0 }) return new(PluTransferRow.Created, result.Id, null);
+            if (result is { Success: true, Id: > 0 }) return new(PluTransferState.Created, result.Id, null);
             var message = Clean(result?.MessageError);
-            if (result is { Success: false } && Refusal().IsMatch(message)) return new(PluTransferRow.Refused, null, message);
+            if (result is { Success: false } && Refusal().IsMatch(message)) return new(PluTransferState.Refused, null, message);
             return Unclear(message.Length == 0 ? "ITA повернула незрозумілу відповідь." : "ITA відповіла: " + message[..Math.Min(message.Length, 300)]);
         }
         catch (OperationCanceledException) { return Unclear("ITA не відповіла вчасно."); }
         catch (HttpRequestException) { return Unclear("Зв’язок з ITA обірвався."); }
         catch (JsonException) { return Unclear("ITA повернула незрозумілу відповідь."); }
 
-        static PluAdded Unclear(string reason) => new(PluTransferRow.Unknown, null, reason + " Рядок міг створитися.");
+        static PluAdded Unclear(string reason) => new(PluTransferState.Unknown, null, reason + " Рядок міг створитися.");
     }
 
     // Лише ці дві відмови ITA повертає до створення рядка.
@@ -123,7 +123,8 @@ internal sealed partial class PluClient(IHttpClientFactory factory, Func<ItaCred
             if (string.IsNullOrWhiteSpace(user.Code)) return null;
             employee = known = new(login, user.Code);
         }
-        var (task, _) = await Request<PeriodRow>("PLDWEB.GETINNERTASK", new { TaskCode = code, EmployeeCode = known.Code, FromReadOnlyBase = true }, One<PeriodRow>, cancellationToken);
+        // Копія для читання може відставати, а строки змінюють якраз перед повторною перевіркою.
+        var (task, _) = await Request<PeriodRow>("PLDWEB.GETINNERTASK", new { TaskCode = code, EmployeeCode = known.Code, FromReadOnlyBase = false }, One<PeriodRow>, cancellationToken);
         return task.TaskCode == code && Planned(task.BeginDate, out var from) && Planned(task.EndDate, out var to) ? new(from, to) : null;
     }
 
@@ -287,16 +288,10 @@ internal static class PluApi
         plu.MapGet("/tasks", async (string? q, PluClient client, CancellationToken cancellationToken) =>
             q?.Length > 200 ? throw new WorkspaceException("Запит задовгий.") : Results.Ok(await client.Tasks(q, cancellationToken)));
 
-        plu.MapGet("/transfers", async (PluTransfers transfers) => Results.Ok(await transfers.List()));
         plu.MapPost("/transfers/plan", async (PluPlanInput input, PluTransfers transfers, CancellationToken cancellationToken) =>
             Results.Ok(await transfers.Plan(input.RecordIds, input.Place, cancellationToken)));
         plu.MapPost("/transfers", async (PluSendInput input, PluTransfers transfers, CancellationToken cancellationToken) =>
             Results.Ok(await transfers.Send(input, cancellationToken)));
-        plu.MapPost("/transfers/skipped", async (PluSkippedInput input, PluTransfers transfers) => Results.Ok(await transfers.Skip(input)));
-        plu.MapPost("/transfers/{id}/refresh", async (string id, PluTransfers transfers) => Results.Ok(await transfers.Refresh(id)));
-        plu.MapPost("/transfers/{id}/check", async (string id, PluTransfers transfers) => Results.Ok(await transfers.Check(id)));
-        plu.MapPost("/transfers/{id}/resolve", async (string id, PluResolveInput input, PluTransfers transfers) =>
-            Results.Ok(await transfers.Resolve(id, input.PluId)));
     }
 
     private static bool Date(string? value, out DateOnly date) =>
