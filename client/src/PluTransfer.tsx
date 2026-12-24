@@ -8,7 +8,7 @@ import type { Workspace } from './model'
 import type { PluDraft, PluEntry, PluTransfer } from './plu'
 
 type PlanRow = { recordId: string; version: number; draft?: PluDraft | null; order?: string | null; reason?: string | null }
-type Plan = { userName: string; rows: PlanRow[] }
+type Plan = { userName: string; rows: PlanRow[]; conditionsUnknown?: boolean }
 
 const path = '/ita/plu/transfers'
 const post = <T,>(url: string, body: unknown = {}) => request<T>(url, 'POST', body, undefined, { 'X-Ita-Settings': '1' })
@@ -107,6 +107,7 @@ export function PluTransferDialog({ workspace, transfers, recordIds, close, refr
             {Object.entries(pluPlaces).map(([id, name]) => <option key={id} value={id}>{id} · {name}</option>)}</select></label>
           {skipped.length > 0 && <HideSkipped count={skipped.length} hidden={hideSkipped} change={setHideSkipped} />}
         </div>
+        {plan.conditionsUnknown && ready.length > 0 && <p className="palette-warning">ITA не повернула строків і умов задачі, тому застосунок їх не перевірив. Якщо дата запису поза строками задачі, рядок отримає замовлення 8-МЗ.</p>}
         {onlyOne && <p className="palette-warning">Перший запис перенесіть окремо: залиште позначеним один, звірте його в ITA й натисніть «Перевірено». Після цього можна переносити кілька разом.</p>}
         {ready.length > 0 && <section className="plu-day"><h3>Буде перенесено</h3>
           {ready.map(({ recordId, draft, order }) => draft && <article className="plu-row" key={recordId}>
