@@ -48,7 +48,9 @@ internal sealed class PluClient(IHttpClientFactory factory, Func<ItaCredentials>
         try
         {
             var (rows, _) = await Read<DayRow>("_PLUEDITOR_GETSKD?" + period, cancellationToken);
-            return (rows.Select(ToDay).OfType<PluDay>().OrderBy(day => day.Date, StringComparer.Ordinal).ToArray(), null);
+            var unreadable = rows.Count(row => !DateTime.TryParse(row.DateFrom, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _));
+            return (rows.Select(ToDay).OfType<PluDay>().OrderBy(day => day.Date, StringComparer.Ordinal).ToArray(),
+                unreadable > 0 ? $"ITA повернула дні в незрозумілому форматі: {unreadable}." : null);
         }
         catch (WorkspaceException error) { return ([], error.Message); }
     }

@@ -74,7 +74,8 @@ export function PluCompare({ workspace, close, edit, journalText }: {
         {!loaded.journal.entries.length && <p className="palette-warning">ITA не повернула жодного рядка за цей період. Якщо записи в PLU є,
           перевірте, чи прив’язано ваш обліковий запис ITA до виконавця.</p>}
         {loaded.journal.skipped > 0 && <p className="palette-warning">Рядків із незрозумілою датою або часом: {loaded.journal.skipped}. У порівнянні їх немає.</p>}
-        {loaded.journal.daysError && <p className="palette-warning">Дані СКД не отримано: {loaded.journal.daysError}</p>}
+        {loaded.journal.daysError && <p className="palette-warning">Дані СКД неповні: {loaded.journal.daysError}</p>}
+        {!loaded.journal.daysError && !loaded.journal.days.length && <p className="view-zone-hint">ITA не повернула даних СКД за цей період.</p>}
         <div className="plu-summary" role="status">
           <span>Є в PLU: <strong>{count('match')}</strong></span>
           <span>Немає в PLU: <strong>{count('missing')}</strong></span>
