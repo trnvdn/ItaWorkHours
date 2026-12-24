@@ -8,7 +8,6 @@ public sealed class WorkspaceDb(DbContextOptions<WorkspaceDb> options) : DbConte
     public DbSet<EntityRow> Entities => Set<EntityRow>();
     public DbSet<RecordRow> Records => Set<RecordRow>();
     public DbSet<PreferencesRow> Preferences => Set<PreferencesRow>();
-    public DbSet<PluTransferRow> PluTransfers => Set<PluTransferRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -16,10 +15,6 @@ public sealed class WorkspaceDb(DbContextOptions<WorkspaceDb> options) : DbConte
         model.Entity<RecordRow>().Property(x => x.Version).IsConcurrencyToken();
         model.Entity<RecordRow>().HasOne<EntityRow>().WithMany().HasForeignKey(x => x.EntityId)
             .OnDelete(DeleteBehavior.Restrict);
-        model.Entity<PluTransferRow>().Ignore(x => x.Active);
-        model.Entity<PluTransferRow>().HasIndex(x => x.RecordId).IsUnique().HasFilter(PluTransferRow.ActiveFilter);
-        model.Entity<PluTransferRow>().HasIndex(x => x.PluId).IsUnique();
-        model.Entity<PluTransferRow>().HasIndex(x => x.CreatedAt);
     }
 }
 

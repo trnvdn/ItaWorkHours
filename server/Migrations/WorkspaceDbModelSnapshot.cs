@@ -35,59 +35,6 @@ namespace ItaWorkHours.Migrations
                     b.ToTable("Entities");
                 });
 
-            modelBuilder.Entity("ItaWorkHours.PluTransferRow", b =>
-                {
-                    b.Property<string>("Id")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Account")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("BatchId")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<DateTime?>("CheckedAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Draft")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("KnownIds")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Message")
-                        .HasColumnType("TEXT");
-
-                    b.Property<long?>("PluId")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("RecordId")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("State")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("CreatedAt");
-
-                    b.HasIndex("PluId")
-                        .IsUnique();
-
-                    b.HasIndex("RecordId")
-                        .IsUnique()
-                        .HasFilter("\"State\" IN ('sending', 'created', 'unverified', 'unknown')");
-
-                    b.ToTable("PluTransfers");
-                });
-
             modelBuilder.Entity("ItaWorkHours.PreferencesRow", b =>
                 {
                     b.Property<int>("Id")

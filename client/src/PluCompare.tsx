@@ -1,13 +1,13 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Copy, Pencil, RefreshCw } from 'lucide-react'
 import { copyText } from './clipboard'
-import { PluHistory, PluTransferDialog } from './PluTransfer'
+import { PluTransferDialog } from './PluTransfer'
 import { ErrorNotice, Modal, ValueInput } from './components'
 import { durationText, request, today } from './model'
 import { comparePlu, pluStatuses, spanMinutes } from './plu'
 import { formatDateInput } from './timeInput'
 import type { Entry, Workspace } from './model'
-import type { JournalText, PluExtra, PluJournal, PluRow, PluTransfer } from './plu'
+import type { JournalText, PluExtra, PluJournal, PluRow } from './plu'
 
 function weekStart(date: string) {
   const day = new Date(date + 'T00:00:00Z')
@@ -15,15 +15,14 @@ function weekStart(date: string) {
   return day.toISOString().slice(0, 10)
 }
 
-export function PluCompare({ workspace, transfers, refresh, close, edit, journalText }: {
-  workspace: Workspace; transfers: PluTransfer[]; refresh: () => void; close: () => void; edit: (entry: Entry) => void; journalText: JournalText
+export function PluCompare({ workspace, close, edit, journalText }: {
+  workspace: Workspace; close: () => void; edit: (entry: Entry) => void; journalText: JournalText
 }) {
   const [period, setPeriod] = useState(() => ({ from: weekStart(today()), to: today() }))
   const [loaded, setLoaded] = useState<{ from: string; to: string; journal: PluJournal } | null>(null)
   const [onlyIssues, setOnlyIssues] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [transferring, setTransferring] = useState<string[] | null>(null)
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
@@ -51,7 +50,7 @@ export function PluCompare({ workspace, transfers, refresh, close, edit, journal
   const readFirst = useEffectEvent(read)
   useEffect(() => { readFirst(); return () => active.current?.abort() }, [])
 
-  const comparison = loaded && comparePlu(workspace, loaded.journal.entries, loaded.from, loaded.to, transfers)
+  const comparison = loaded && comparePlu(workspace, loaded.journal.entries, loaded.from, loaded.to)
   const count = (value: PluRow['status']) => comparison?.rows.filter(row => row.status === value).length ?? 0
   const dates = [...new Set([...comparison?.rows.map(row => row.date) ?? [], ...comparison?.extras.map(row => row.plu.date) ?? [],
     ...loaded?.journal.days.map(day => day.date) ?? []])].sort().reverse()
@@ -113,14 +112,12 @@ export function PluCompare({ workspace, transfers, refresh, close, edit, journal
       <span className="sr-only" role="status">{status}</span>
     </div>
     <footer className="modal-footer">
-      <button className="button ghost footer-tools" type="button" onClick={() => setHistoryOpen(true)}>Історія перенесень</button>
       <button className="button outline" type="button" onClick={close}>Закрити</button>
       <button className="button primary" type="button" disabled={!chosen.length || loading} onClick={() => setTransferring(chosen)}>
         Перенести в ITA{chosen.length > 0 && ': ' + chosen.length}</button>
     </footer>
   </Modal>
-  {historyOpen && <PluHistory workspace={workspace} transfers={transfers} refresh={refresh} close={() => setHistoryOpen(false)} />}
-  {transferring && <PluTransferDialog workspace={workspace} transfers={transfers} recordIds={transferring} refresh={refresh}
+  {transferring && <PluTransferDialog workspace={workspace} recordIds={transferring}
     close={() => { setTransferring(null); setSelected([]); reload() }} />}
   </>
 }

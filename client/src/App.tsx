@@ -12,9 +12,9 @@ import { ShortcutEditor } from './ShortcutEditor'
 import { ItaSettingsEditor } from './ItaSettingsEditor'
 import { PluCompare } from './PluCompare'
 import { copyText } from './clipboard'
-import { activeTransfer, itaPrefix, pluJournalReady, pluPrefix, pluText, prefixUnknown } from './plu'
+import { itaPrefix, pluJournalReady, pluPrefix, pluText, prefixUnknown } from './plu'
 import { PluTransferDialog } from './PluTransfer'
-import type { ItaTask, JournalText, PluTransfer } from './plu'
+import type { ItaTask, JournalText } from './plu'
 import { bindingLabel, canInvokeWhileTyping, findShortcut, resolveBindings } from './shortcuts'
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
@@ -302,7 +302,6 @@ export default function App() {
   const [revealCount, setRevealCount] = useState(0)
   const [settings, setSettings] = useState(false)
   const [pluOpen, setPluOpen] = useState(false)
-  const [transfers, setTransfers] = useState<PluTransfer[]>([])
   const [transferIds, setTransferIds] = useState<string[] | null>(null)
   const [picked, setPicked] = useState<string[] | null>(null)
   const [appearancePreview, setAppearancePreview] = useState<Appearance | null>(null)
@@ -330,13 +329,7 @@ export default function App() {
     return () => clearInterval(timer)
   }, [])
 
-  async function refreshTransfers() {
-    // Без протоколу лише немає підказок: повторне перенесення забороняє сервер.
-    const rows = await request<PluTransfer[]>('/ita/plu/transfers').catch(() => null)
-    if (rows) setTransfers(rows)
-  }
   const refreshWorkspace = useEffectEvent(async (signal: AbortSignal, showError: boolean) => {
-    void refreshTransfers()
     try {
       while (!signal.aborted) {
         const revision = workspaceRevision.current
@@ -751,7 +744,7 @@ export default function App() {
             </div>
           </div>
           {picked && pluJournalReady(entity) && <TransferBar rows={filtered.filter(row => picked.includes(row.id))} format={workspace.preferences.durationFormat}
-            pending={filtered.filter(row => row.values.transferred !== true && !transfers.some(item => item.recordId === row.id && activeTransfer(item))).map(row => row.id)}
+            pending={filtered.filter(row => row.values.transferred !== true).map(row => row.id)}
             pick={setPicked} cancel={() => setPicked(null)} transfer={setTransferIds} />}
           <WorkspaceTable key={entity.id + '/' + view.id} entity={entity} view={view} workspace={workspace} entries={filtered} allCount={records.length}
             selectedEntryId={selectedEntryId} selectEntry={setSelectedEntryId} tableRef={recordsTable} copyRef={copyRow} copyJournal={copyJournal} 
@@ -782,10 +775,8 @@ export default function App() {
         setViewIds(current => ({ ...current, [entity.id]: remove ? views[0].id : updated.id }))
         setViewDraft(null)
       }} />}
-    {pluOpen && <PluCompare workspace={workspace} close={() => setPluOpen(false)} edit={edit} journalText={journalText}
-      transfers={transfers} refresh={() => void refreshTransfers()} />}
+    {pluOpen && <PluCompare workspace={workspace} close={() => setPluOpen(false)} edit={edit} journalText={journalText} />}
     {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)} createTask={saveEntry} journalText={journalText}
-      linked={transfers.find(row => row.recordId === draft.entry?.id && activeTransfer(row))}
       transfer={pluJournalReady(draft.entity) ? id => { setDraft(null); setTransferIds([id]) } : undefined}
       save={async values => {
         const saved = await saveEntry(draft.entity, values, draft.entry)
@@ -811,9 +802,8 @@ export default function App() {
         setDraft(null)
         setNotice(deleted.size > 1 ? 'Видалено записів: ' + deleted.size : 'Запис видалено')
       }} />}
-    {transferIds && <PluTransferDialog workspace={workspace} transfers={transfers} recordIds={transferIds}
-      close={done => { setTransferIds(null); if (done) setPicked(null) }}
-      refresh={() => void refreshTransfers()} />}
+    {transferIds && <PluTransferDialog workspace={workspace} recordIds={transferIds}
+      close={done => { setTransferIds(null); if (done) setPicked(null) }} />}
     {settings && <PreferencesDialog preferences={workspace.preferences} previewAppearance={setAppearancePreview} close={() => {
       setAppearancePreview(null)
       setSettings(false)

@@ -40,13 +40,13 @@ public sealed class PluTransferTests : IAsyncLifetime
         await Entry("a", text: "перший\nдругий  ");
         var result = await Transfer("a");
 
-        Assert.Equal((PluTransferRow.Created, 101L, null), (result.State, result.PluId!.Value, result.Message));
+        Assert.Equal((PluTransferState.Created, 101L, null), (result.State, result.PluId!.Value, result.Message));
         var sent = Assert.Single(ita.Adds);
         Assert.Equal("""{"Record":{"date":"2026-12-22","time_from":"09:00","time_to":"10:00","kpld":1001,"description":"PREFIXперший\r\nдругий  ","placeWork":"Д"}}""",
             JsonSerializer.Serialize(JsonDocument.Parse(sent), new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }).Replace(Prefix, "PREFIX"));
         Assert.True(await Transferred("a"));
-        Assert.Contains("Уже перенесено, рядок PLU №101", (await Plan("a")).Rows[0].Reason);
-        Assert.Equal(PluTransferRow.NotSent, (await Transfer("a", force: true)).State);
+        Assert.Contains("Уже позначено", (await Plan("a")).Rows[0].Reason);
+        Assert.Equal(PluTransferState.NotSent, (await Transfer("a", force: true)).State);
         Assert.Single(ita.Adds);
     }
 
@@ -58,11 +58,11 @@ public sealed class PluTransferTests : IAsyncLifetime
         await Entry("a");
         ita.Reply = () => (HttpStatusCode.OK, JsonSerializer.Serialize(new { Success = false, MessageError = message }));
         var result = await Transfer("a");
-        Assert.Equal((PluTransferRow.Refused, message.Trim()), (result.State, result.Message));
+        Assert.Equal((PluTransferState.Refused, message.Trim()), (result.State, result.Message));
         Assert.False(await Transferred("a"));
 
         ita.Reply = null;
-        Assert.Equal(PluTransferRow.Created, (await Transfer("a")).State);
+        Assert.Equal(PluTransferState.Created, (await Transfer("a")).State);
     }
 
     [Theory]
@@ -76,50 +76,33 @@ public sealed class PluTransferTests : IAsyncLifetime
     [InlineData(401, "WRONG_TICKET")]
     [InlineData(429, "")]
     [InlineData(500, "An error occurred while performing the calculation.")]
-    public async Task Anything_unclear_blocks_repeating(int status, string body)
+    public async Task Anything_unclear_is_unknown_and_not_marked(int status, string body)
     {
         await Entry("a");
         ita.Reply = () => ((HttpStatusCode)status, body);
-        Assert.Equal(PluTransferRow.Unknown, (await Transfer("a")).State);
+        Assert.Equal(PluTransferState.Unknown, (await Transfer("a")).State);
         Assert.False(await Transferred("a"));
-
-        ita.Reply = null;
-        Assert.Contains("невідомий", (await Plan("a")).Rows[0].Reason);
-        Assert.Equal(PluTransferRow.NotSent, (await Transfer("a", force: true)).State);
         Assert.Single(ita.Adds);
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task Lost_response_offers_matching_rows_but_never_links_them(int created)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task After_lost_response_plu_decides_whether_to_send_again(bool created)
     {
         await Entry("a");
         ita.Reply = () =>
         {
-            var draft = ita.Rows[0] with { Date = "2026-12-22", From = "09:00", To = "10:00", Code = 1001, Text = Prefix + "опис" };
-            for (var i = 0; i < created; i++) ita.Rows.Add(draft with { Id = 200 + i });
+            if (created) ita.Rows.Add(new(200, "2026-12-22", "09:00", "10:00", 1001, Prefix + "опис", "Д"));
             throw new HttpRequestException("обрив");
         };
-        var lost = await Transfer("a");
-        Assert.Equal(PluTransferRow.Unknown, lost.State);
-
-        var json = JsonSerializer.SerializeToElement(await Service().Refresh(lost.Id), JsonSerializerOptions.Web);
-        Assert.Equal(created, json.GetProperty("candidates").GetArrayLength());
-        Assert.Equal(PluTransferRow.Unknown, json.GetProperty("transfer").GetProperty("state").GetString());
+        Assert.Equal(PluTransferState.Unknown, (await Transfer("a")).State);
         Assert.False(await Transferred("a"));
-        await Assert.ThrowsAsync<WorkspaceException>(() => Service().Resolve(lost.Id, 1));
 
-        var resolved = await Service().Resolve(lost.Id, created > 0 ? 200 : null);
-        Assert.Equal(created > 0 ? PluTransferRow.Created : PluTransferRow.Dismissed, resolved.State);
-        Assert.Equal(created > 0, await Transferred("a"));
-        Assert.Single(ita.Adds);
-        if (created == 0)
-        {
-            ita.Reply = null;
-            Assert.Equal(PluTransferRow.Created, (await Transfer("a")).State);
-        }
+        ita.Reply = null;
+        if (created) Assert.Contains("уже є в PLU: №200", (await Plan("a")).Rows[0].Reason);
+        Assert.Equal(created ? PluTransferState.NotSent : PluTransferState.Created, (await Transfer("a", force: true)).State);
+        Assert.Equal(created ? 1 : 2, ita.Adds.Count);
     }
 
     [Fact]
@@ -130,51 +113,34 @@ public sealed class PluTransferTests : IAsyncLifetime
         Assert.Contains("вчасно", (await Transfer("a")).Message);
     }
 
-    [Fact]
-    public async Task Created_row_missing_from_own_journal_is_reported_and_stays_linked()
+    [Theory]
+    [InlineData(false, "не видно")]
+    [InlineData(true, "відрізняється: місце.")]
+    public async Task Created_row_that_does_not_match_is_reported(bool visible, string message)
     {
         await Entry("a");
-        ita.Reply = () => (HttpStatusCode.OK, """{"Success":true,"Id":300,"PluObj":null}""");
+        ita.Reply = () =>
+        {
+            if (visible) ita.Rows.Add(new(300, "2026-12-22", "09:00", "10:00", 1001, Prefix + "опис", "К"));
+            return (HttpStatusCode.OK, """{"Success":true,"Id":300,"PluObj":null}""");
+        };
         var result = await Transfer("a");
-        Assert.Equal((PluTransferRow.Unverified, 300L), (result.State, result.PluId!.Value));
-        Assert.Contains("не видно", result.Message);
+        Assert.Equal((PluTransferState.Unverified, 300L), (result.State, result.PluId!.Value));
+        Assert.Contains(message, result.Message);
         Assert.True(await Transferred("a"));
-
-        ita.Rows.Add(new(300, "2026-12-22", "09:00", "10:00", 1001, Prefix + "опис", "К"));
-        await Service().Refresh(result.Id);
-        var listed = Assert.Single(await Service().List());
-        Assert.Equal((PluTransferRow.Unverified, "Рядок створено, але в PLU відрізняється: місце."), (listed.State, listed.Message));
-        await Assert.ThrowsAsync<WorkspaceException>(() => Service().Resolve(result.Id, null));
-
-        ita.Rows.RemoveAll(row => row.Id == 300);
-        Assert.Equal(PluTransferRow.Dismissed, (await Service().Resolve(result.Id, null)).State);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Row_deleted_in_ita_can_be_transferred_again(bool stillMarked)
+    [Fact]
+    public async Task Only_the_flag_and_plu_decide_whether_to_send_again()
     {
         await Entry("a");
-        var first = await Transfer("a");
-        if (!stillMarked) await Change("a", "transferred", false);
-        Assert.Contains("Уже перенесено", (await Plan("a")).Rows[0].Reason);
+        await Transfer("a");
+        await Change("a", "transferred", false);
+        Assert.Contains("уже є в PLU: №101", (await Plan("a")).Rows[0].Reason);
 
-        // Рядок лише перенесли на інший день: дозволити повтор означало б дубль.
-        var index = ita.Rows.FindIndex(row => row.Id == first.PluId);
-        ita.Rows[index] = ita.Rows[index] with { Date = "2026-12-29" };
-        Assert.Contains("досі є в PLU: 2026-12-29", (await Assert.ThrowsAsync<WorkspaceException>(() => Service().Resolve(first.Id, null))).Message);
-        Assert.Contains("Уже перенесено", (await Plan("a")).Rows[0].Reason);
-
-        ita.Rows.RemoveAt(index);
-        await Service().Check(first.Id);
-        var released = await Service().Resolve(first.Id, null);
-        Assert.Equal((PluTransferRow.Dismissed, null), (released.State, released.CheckedAt));
-        Assert.False(await Transferred("a"));
-        var second = await Transfer("a");
-        Assert.Equal(PluTransferRow.Created, second.State);
-        Assert.NotEqual(first.PluId, second.PluId);
-        Assert.Equal(2, ita.Adds.Count);
+        ita.Rows.RemoveAll(row => row.Id == 101);
+        Assert.Equal((PluTransferState.Created, 102L), await Again());
+        async Task<(string, long)> Again() { var result = await Transfer("a"); return (result.State, result.PluId!.Value); }
     }
 
     [Fact]
@@ -183,28 +149,32 @@ public sealed class PluTransferTests : IAsyncLifetime
         await Entry("a");
         ita.AfterAdd = () => ita.Offline = true;
         var result = await Transfer("a");
-        Assert.Equal((PluTransferRow.Unverified, 101L), (result.State, result.PluId!.Value));
+        Assert.Equal((PluTransferState.Unverified, 101L), (result.State, result.PluId!.Value));
         Assert.True(await Transferred("a"));
-
-        ita.Offline = false;
-        await Service().Refresh(result.Id);
-        Assert.Equal(PluTransferRow.Created, (await Service().List())[0].State);
-        Assert.NotNull((await Service().Check(result.Id)).CheckedAt);
     }
 
     [Fact]
-    public async Task Interrupted_sending_becomes_unknown_after_restart()
+    public async Task Record_changed_while_sending_is_not_marked_silently()
     {
         await Entry("a");
-        await using (var db = Db())
-        {
-            db.PluTransfers.Add(new() { Id = "x", BatchId = "b", RecordId = "a", Account = "Тест", State = PluTransferRow.Sending, KnownIds = "[]",
-                Draft = """{"date":"2026-12-22","from":"09:00","to":"10:00","code":1001,"text":"опис","place":"Д"}""", CreatedAt = DateTime.UtcNow });
-            await db.SaveChangesAsync();
-        }
-        Assert.Equal(PluTransferRow.Unknown, Assert.Single(await Service().List()).State);
-        Assert.Equal(PluTransferRow.NotSent, (await Transfer("a", force: true)).State);
-        Assert.Empty(ita.Adds);
+        ita.Wait = () => Change("a", "text", "новий опис");
+        var result = await Transfer("a");
+        Assert.Equal((PluTransferState.Created, 101L), (result.State, result.PluId!.Value));
+        Assert.Contains("поставте її самі", result.Message);
+        Assert.False(await Transferred("a"));
+    }
+
+    [Fact]
+    public async Task Checking_again_sees_task_corrected_in_ita()
+    {
+        await Entry("a");
+        ita.Period = """{"TaskCode":1001,"BeginDate":"2026-10-01","EndDate":"2026-11-30"}""";
+        ita.Orders[1001] = "8-МЗ";
+        Assert.Contains("заплановано на", (await Plan("a")).Rows[0].Reason);
+        ita.Period = """{"TaskCode":1001,"BeginDate":"2026-10-01","EndDate":"2026-12-31"}""";
+        Assert.Contains("8-МЗ", (await Plan("a")).Rows[0].Reason);
+        ita.Orders.Clear();
+        Assert.Null((await Plan("a")).Rows[0].Reason);
     }
 
     [Fact]
@@ -219,7 +189,7 @@ public sealed class PluTransferTests : IAsyncLifetime
         await started.Task;
         Assert.Equal(409, (await Assert.ThrowsAsync<WorkspaceException>(() => Send(plan))).Status);
         release.SetResult();
-        Assert.Equal(PluTransferRow.Created, (await first).State);
+        Assert.Equal(PluTransferState.Created, (await first).State);
         Assert.Single(ita.Adds);
     }
 
@@ -298,7 +268,7 @@ public sealed class PluTransferTests : IAsyncLifetime
         await Entry("a");
         ita.Orders[1001] = order;
         Assert.Contains(reason, (await Plan("a")).Rows[0].Reason);
-        Assert.Equal(PluTransferRow.NotSent, (await Transfer("a", force: true)).State);
+        Assert.Equal(PluTransferState.NotSent, (await Transfer("a", force: true)).State);
         Assert.Empty(ita.Adds);
     }
 
@@ -319,7 +289,7 @@ public sealed class PluTransferTests : IAsyncLifetime
         Assert.Equal(shown, row.Period);
         if (reason is null) Assert.Null(row.Reason);
         else Assert.Contains(reason, row.Reason);
-        Assert.Equal(reason is null ? PluTransferRow.Created : PluTransferRow.NotSent, (await Transfer("a", force: true)).State);
+        Assert.Equal(reason is null ? PluTransferState.Created : PluTransferState.NotSent, (await Transfer("a", force: true)).State);
         Assert.Equal(reason is null ? 1 : 0, ita.Adds.Count);
     }
 
@@ -346,7 +316,6 @@ public sealed class PluTransferTests : IAsyncLifetime
         await Plan("b");
         Assert.Equal(["user"], ita.Employees);
         ita.Credentials = new("other", "password");
-        gate.Periods.Clear();
         await Plan("a");
         Assert.Equal(["user", "other"], ita.Employees);
     }
@@ -388,15 +357,7 @@ public sealed class PluTransferTests : IAsyncLifetime
         Assert.Contains("інший", (await Assert.ThrowsAsync<WorkspaceException>(() => Plan("a"))).Message.Replace("іншого", "інший"));
     }
 
-    [Fact]
-    public async Task Skipped_records_are_kept_in_history()
-    {
-        await Service().Skip(new("b", [new("a", "У задачі немає числового коду ITA.")]));
-        var row = Assert.Single(await Service().List());
-        Assert.Equal((PluTransferRow.Skipped, "У задачі немає числового коду ITA."), (row.State, row.Message));
-    }
-
-    private async Task<PluTransferDto> Transfer(string id, bool force = false)
+    private async Task<PluTransferResult> Transfer(string id, bool force = false)
     {
         var plan = await Plan(id);
         if (!force) Assert.Null(plan.Rows[0].Reason);
@@ -404,8 +365,8 @@ public sealed class PluTransferTests : IAsyncLifetime
     }
 
     private Task<PluPlan> Plan(string id) => Service().Plan([id], "Д", default);
-    private Task<PluTransferDto> Send(PluPlan plan) =>
-        Service().Send(new("batch", plan.Rows[0].RecordId, plan.Rows[0].Version, plan.Rows[0].Draft, plan.UserName), default);
+    private Task<PluTransferResult> Send(PluPlan plan) =>
+        Service().Send(new(plan.Rows[0].RecordId, plan.Rows[0].Version, plan.Rows[0].Draft, plan.UserName), default);
     private PluTransfers Service() => new(Db(), client, tasks, gate);
     private WorkspaceDb Db() => new(new DbContextOptionsBuilder<WorkspaceDb>().UseSqlite("Data Source=" + file).Options);
 
@@ -478,6 +439,7 @@ public sealed class PluTransferTests : IAsyncLifetime
             }
             if (path == "PLDWEB.GETINNERTASK")
             {
+                Assert.False(JsonDocument.Parse(body).RootElement.GetProperty("FromReadOnlyBase").GetBoolean());
                 Assert.Equal("K" + user, JsonDocument.Parse(body).RootElement.GetProperty("EmployeeCode").GetString());
                 return Period is null ? new(HttpStatusCode.Forbidden) : Json(Period);
             }
