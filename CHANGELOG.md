@@ -1,5 +1,27 @@
 # Зміни ITA WorkHours
 
+## [0.5.0](https://github.com/trnvdn/ItaWorkHours/compare/v0.4.0...v0.5.0) (2026-12-24)
+
+
+### Нові можливості
+
+* вибирати записи для перенесення прямо в журналі ([ecbec55](https://github.com/trnvdn/ItaWorkHours/commit/ecbec55a49b133c7b44888ce162a4bf994ad8f19))
+* перевіряти записи знову й не вести обліку перенесень у PLU ([ec684ff](https://github.com/trnvdn/ItaWorkHours/commit/ec684fff835535fa6d8013681e0bf36201b01ac7))
+* перевіряти строки й умови задачі перед перенесенням у PLU ([444661e](https://github.com/trnvdn/ItaWorkHours/commit/444661e3b05f0b463dfffe3bcd8dd0600c301cb2))
+* переносити записи журналу в PLU ([fcf56e7](https://github.com/trnvdn/ItaWorkHours/commit/fcf56e725b925d947aa6d95d90bc2e9e1fc5691b))
+* підписувати місцевий і київський час та розрізняти причини кольором ([f219b4c](https://github.com/trnvdn/ItaWorkHours/commit/f219b4c37a5d5fe7a4c83f60c1223b844ba4477a))
+* показувати замовлення задачі перед перенесенням у PLU ([dbd4c7f](https://github.com/trnvdn/ItaWorkHours/commit/dbd4c7f06cfd5060f08b01ebda166cb31d435c05))
+* читати строки задачі з ITA перед перенесенням у PLU ([2b2a2d0](https://github.com/trnvdn/ItaWorkHours/commit/2b2a2d02ad93ff62f62bcf9dbc9fb0b5e6700f81))
+
+
+### Виправлення
+
+* дозволяти повторне перенесення, якщо рядок видалено в ITA ([88a2e24](https://github.com/trnvdn/ItaWorkHours/commit/88a2e2481aefda3130b0edaa7e96aa5e2e751f30))
+* завжди передавати в PLU київський час ([d91914e](https://github.com/trnvdn/ItaWorkHours/commit/d91914e5ce755ae7abea99f8867ae6cf2c2eb830))
+* знімати «Перевірено» разом із видаленим рядком PLU ([a92f8a2](https://github.com/trnvdn/ItaWorkHours/commit/a92f8a26df13dc69fd8425ce488a2ee946676e46))
+* переводити час журналу в київський для PLU ([4084d22](https://github.com/trnvdn/ItaWorkHours/commit/4084d2215ba864d6ff99b382ec11e084b0d8c4b6))
+* упізнавати записи PLU за описом і задачею, а час лише порівнювати ([49e45b2](https://github.com/trnvdn/ItaWorkHours/commit/49e45b2314e25bd886ff84fb588e375bec65fe5d))
+
 ## [0.4.0](https://github.com/trnvdn/ItaWorkHours/compare/v0.3.3...v0.4.0) (2026-12-24)
 
 
