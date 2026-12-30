@@ -41,7 +41,7 @@ internal static class WorkspaceSeed
             new("end", "Кінець", "dateTime"),
             new("duration", "Тривалість", "duration", StartFieldId: "start", EndFieldId: "end"),
             new("transferred", "Передано в ITA", "boolean"),
-            new("generated", "Автогенерація", "boolean"),
+            new("generated", "Внесено через MCP", "boolean"),
             new("entryFromA", "Запис з А", "boolean")
         ],
         [
