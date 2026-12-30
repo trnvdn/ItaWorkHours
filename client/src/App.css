@@ -269,7 +269,8 @@ td[data-align=right] .relation-list { justify-content: flex-end; }
 .field-error { color: var(--color-danger); font-weight: 400; }
 .field-label[data-invalid] :is(input, select, textarea) { border-color: var(--color-danger); }
 .input-with-button { display: flex; align-items: stretch; gap: var(--space-xs); }
-.record-fields { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.record-fields, .locked-field { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.locked-field:disabled :is(input, textarea, select, button) { color: var(--color-muted); background: var(--color-control); cursor: not-allowed; }
 .time-format { margin: 0; padding: 0 0 var(--space-sm); border: 0; border-bottom: 1px solid var(--color-rule); min-inline-size: 0; }
 .time-format legend { margin-bottom: var(--space-xs); padding: 0; font-size: var(--text-sm); font-weight: 700; color: var(--color-ink-2); }
 .time-format-options { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2xs); padding: var(--space-2xs); border-radius: var(--radius-control); background: var(--color-control); }

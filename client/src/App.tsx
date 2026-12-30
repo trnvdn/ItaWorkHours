@@ -18,7 +18,7 @@ import type { ItaTask, JournalText } from './plu'
 import { bindingLabel, canInvokeWhileTyping, findShortcut, resolveBindings } from './shortcuts'
 import { applyAppearance, defaultAppearance } from './appearance'
 import type { Appearance } from './appearance'
-import { durationFormats, sidebarModes, durationText, freshEntity, getValue, isBlank, localNow, newId, preferenceLabels, request, selectEntries, today, unavailableHint } from './model'
+import { durationFormats, sidebarModes, durationText, freshEntity, getValue, isBlank, localNow, newId, preferenceLabels, request, sampleValues, selectEntries, today, unavailableHint } from './model'
 import { describeStat, statEvaluator } from './stats'
 import { maxNonWorkingDays, nonWorkingText, parseNonWorkingDays } from './expression'
 import type { Definition, DeleteResult, DurationFormat, Entity, Entry, Preferences, SidebarMode, SmartButton, Values, View, Workspace } from './model'
@@ -516,7 +516,7 @@ export default function App() {
         break
       case 'duplicate':
         event.preventDefault()
-        if (selectedEntry && workspace.preferences.duplicate) create(entity, selectedEntry.values)
+        if (entity && selectedEntry && workspace.preferences.duplicate) create(entity, sampleValues(entity, selectedEntry.values))
         break
       case 'settings':
         event.preventDefault()
@@ -562,10 +562,10 @@ export default function App() {
     return result.entity
   }
 
-  async function storeEntry(target: Entity, values: Values, entry?: Entry) {
+  async function storeEntry(target: Entity, values: Values, entry?: Entry, unlock = false) {
     const path = '/entities/' + target.id + '/records' + (entry ? '/' + entry.id : '')
     const cleaned = target.id === 'tasks' && !isBlank(values.pluPrefix) ? { ...values, pluPrefix: pluPrefix(values.pluPrefix) || null } : values
-    const saved = await request<Entry>(path, entry ? 'PUT' : 'POST', { values: cleaned, version: entry?.version })
+    const saved = await request<Entry>(path, entry ? 'PUT' : 'POST', { values: cleaned, version: entry?.version, unlock })
     setWorkspace(current => current && ({
       ...current, records: current.records.some(row => row.id === saved.id)
         ? current.records.map(row => row.id === saved.id && row.version <= saved.version ? saved : row)
@@ -574,8 +574,8 @@ export default function App() {
     return saved
   }
 
-  async function saveEntry(target: Entity, values: Values, entry?: Entry) {
-    const saved = await storeEntry(target, values, entry)
+  async function saveEntry(target: Entity, values: Values, entry?: Entry, unlock?: boolean) {
+    const saved = await storeEntry(target, values, entry, unlock)
     setNotice('Запис збережено')
     return saved
   }
@@ -752,8 +752,8 @@ export default function App() {
             transfer={pluJournalReady(entity) ? id => setTransferIds([id]) : undefined} picked={pluJournalReady(entity) ? picked : null}
             pick={(ids, value) => setPicked(list => value ? [...new Set([...list ?? [], ...ids])] : (list ?? []).filter(id => !ids.includes(id)))}
             saveWidth={(fieldId, width) => void saveTableLayout({ viewKey: entity.id + '/' + view.id, fieldId, width })}
-            create={() => create()} edit={edit} saveInline={async (values, entry) => {
-              const saved = await saveEntry(entity, values, entry)
+            create={() => create()} edit={edit} saveInline={async (values, entry, unlock) => {
+              const saved = await saveEntry(entity, values, entry, unlock)
               showSaved(saved, entity, view, search)
               return saved
             }}
@@ -779,8 +779,8 @@ export default function App() {
     {pluOpen && <PluCompare workspace={workspace} close={() => setPluOpen(false)} edit={edit} journalText={journalText} />}
     {draft && <RecordEditor key={duplicateKey} draft={draft} workspace={workspace} close={() => setDraft(null)} createTask={saveEntry} journalText={journalText}
       transfer={pluJournalReady(draft.entity) ? id => { setDraft(null); setTransferIds([id]) } : undefined}
-      save={async values => {
-        const saved = await saveEntry(draft.entity, values, draft.entry)
+      save={async (values, unlock) => {
+        const saved = await saveEntry(draft.entity, values, draft.entry, unlock)
         if (!draft.entry && draft.entity.id !== entity.id) {
           const target = draft.entity.definition.views[0]
           selectEntity(draft.entity.id)
@@ -789,7 +789,7 @@ export default function App() {
         } else showSaved(saved, entity, view, search)
         setDraft(null)
       }}
-      duplicate={values => { create(draft.entity, values); setDuplicateKey(count => count + 1) }}
+      duplicate={values => { create(draft.entity, sampleValues(draft.entity, values)); setDuplicateKey(count => count + 1) }}
       remove={async option => {
         const entry = draft.entry
         if (!entry) return

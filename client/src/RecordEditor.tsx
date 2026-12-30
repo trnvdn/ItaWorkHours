@@ -6,14 +6,14 @@ import { itaPrefix, pluPrefix, pluTime, pluZone } from './plu'
 import type { ItaTask, JournalText } from './plu'
 import { PluTaskPicker } from './PluTaskPicker'
 import { RelationSelect } from './RelationSelect'
-import { displayValue, durationText, entryTitle, getValue, isBlank, request, unavailableHint } from './model'
+import { displayValue, durationText, entryTitle, getValue, isBlank, lockHint, request, transferLocked, unavailableHint } from './model'
 import { applyDuration, formatDateInput, parseDuration, wallTime } from './timeInput'
 import type { DeleteOption, DeleteReferences, DurationFormat, Entity, Entry, Field, Value, Values, Workspace } from './model'
 
 export type Draft = { entity: Entity; entry?: Entry; values: Values; confirmDelete?: boolean }
 
 export function RecordEditor({ draft, workspace, close, save, remove, duplicate, createTask, journalText, transfer, title }: {
-  draft: Draft; workspace: Workspace; close: () => void; save: (values: Values) => Promise<void>
+  draft: Draft; workspace: Workspace; close: () => void; save: (values: Values, unlock: boolean) => Promise<void>
   remove?: (option?: DeleteOption) => Promise<void>; duplicate?: (values: Values) => void
   createTask?: (entity: Entity, values: Values) => Promise<Entry>
   journalText?: JournalText
@@ -23,7 +23,10 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
   const [values, setValues] = useState(draft.values)
   const zone = draft.entity.id === 'journal' ? pluZone(workspace) : null
   const [busy, setBusy] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(draft.confirmDelete ?? false)
+  const savedLock = !!draft.entry && transferLocked(draft.entity, draft.entry.values)
+  const locked = !!draft.entry && transferLocked(draft.entity, values)
+  const [unlocked, setUnlocked] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(!savedLock && !!draft.confirmDelete)
   const [error, setError] = useState('')
   const [lookingUp, setLookingUp] = useState(false)
   const [lookupNotice, setLookupNotice] = useState('')
@@ -73,6 +76,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
   function changeValue(field: Field, value: Value) {
     if (field === codeField) { setLookupNotice(''); setError('') }
     if (field.type === 'dateTime' && wallTime(value) !== null) setLastBound(field.id)
+    if (savedLock && field.id === 'transferred' && value === false) setUnlocked(true)
 
     setValues(current => {
       const next = { ...current, [field.id]: value }
@@ -142,11 +146,12 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
   }
 
   return <><Modal title={title ?? (draft.entry ? 'Редагування запису' : 'Створення запису')} close={() => { if (!busy) close() }}>
-    <form onSubmit={event => { event.preventDefault(); if (!confirmDelete) void run(() => save(values)) }}>
+    <form onSubmit={event => { event.preventDefault(); if (!confirmDelete) void run(() => save(values, unlocked)) }}>
       <div className="modal-body editor-stack">
         <div className="muted">{draft.entity.definition.name}</div>
         <ErrorNotice error={error} />
         {lookupNotice && <p className="muted" role="status">{lookupNotice}</p>}
+        {locked && <p className="palette-warning" role="status">{lockHint}</p>}
         {confirmDelete && draft.entry && <DeleteConfirm entry={draft.entry} workspace={workspace} busy={busy} remove={remove}
           fail={setError} run={run} cancel={() => {
             if (draft.confirmDelete) close()
@@ -155,7 +160,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
         {!confirmDelete && <fieldset className="record-fields editor-stack" disabled={lookingUp || busy}>
           {fields.filter(field => field.type !== 'taskDuration').map(field => {
             const copyTargets = copyTargetsFor(field)
-            const input = field.type === 'duration' ? <DurationInput field={field} values={values} format={durationFormat}
+            const control = field.type === 'duration' ? <DurationInput field={field} values={values} format={durationFormat}
               text={durationDraft?.fieldId === field.id ? durationDraft.text : undefined}
               clearDraft={() => setDurationDraft(null)} change={text => changeDuration(field, text)} /> :
               <ValueInput field={field} value={values[field.id]} workspace={workspace} showNow={workspace.preferences.buttons}
@@ -167,6 +172,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
                 <Search size={15} /> {lookingUp ? 'Пошук…' : 'Знайти в ITA'}
               </button>}
               onChange={value => changeValue(field, value)} />
+            const input = locked && field.id !== 'transferred' ? <fieldset className="locked-field" disabled>{control}</fieldset> : control
             return <div className="field-label" key={field.id}>
               {field.type !== 'boolean' && <span>{field.name}{field.required && <span className="required"> *</span>}
                 {field.type === 'dateTime' && zone && <> <ZoneTag id={zone.source} main={false} /></>}</span>}
@@ -188,7 +194,8 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
             onClick={() => duplicate(values)}><Copy size={16} /></button>}
           {transfer && <button className="button soft" type="button" disabled={busy || lookingUp || values !== draft.values}
             title={values !== draft.values ? 'Спершу збережіть зміни' : undefined} onClick={() => transfer(draft.entry!.id)}><Send size={15} /> Перенести в ITA</button>}
-          <button className="button ghost icon danger" type="button" aria-label="Видалити запис" disabled={busy || lookingUp}
+          <button className="button ghost icon danger" type="button" aria-label="Видалити запис" disabled={busy || lookingUp || savedLock}
+            title={savedLock ? 'Спершу зніміть «Передано в ITA» і збережіть запис' : undefined}
             onClick={() => setConfirmDelete(true)}><Trash2 size={17} /></button>
         </div>}
         <button className="button outline" type="button" disabled={busy} onClick={close}>Скасувати</button>

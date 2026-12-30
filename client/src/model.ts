@@ -92,6 +92,14 @@ export const isBlank = (value?: Value) => value == null || value === '' || (Arra
 export const unavailableHint = (entity: Entity, field: Field) => entity.id === 'journal' && field.id === 'entryFromA'
   ? 'Тимчасово недоступно: ведеться дослідження. Передача типу роботи в ITA поки не реалізована.' : undefined
 
+/** Переданий в ITA запис заблоковано, доки не знято позначку. Сервер перевіряє те саме. */
+export const transferLocked = (entity: Entity, values: Values) => entity.id === 'journal' && values.transferred === true
+export const lockHint = 'Запис передано в ITA, тому поля заблоковано. Щоб змінити їх, зніміть «Передано в ITA».'
+
+/** Значення для нового запису за зразком: позначки про передачу й походження стосуються лише зразка. */
+export const sampleValues = (entity: Entity, values: Values): Values => entity.id !== 'journal' ? values
+  : Object.fromEntries(Object.entries(values).filter(([id]) => id !== 'transferred' && id !== 'generated'))
+
 export function freshEntity(): Entity {
   return {
     id: newId(), version: 0,

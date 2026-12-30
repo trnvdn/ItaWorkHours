@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Send, Trash2, Zap } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { EntityIcon, ErrorNotice, ValueInput, ZoneTag } from './components'
-import { displayValue, durationText, entryTitle, entryValue, getValue, isBlank, unavailableHint } from './model'
+import { displayValue, durationText, entryTitle, entryValue, getValue, isBlank, lockHint, transferLocked, unavailableHint } from './model'
 import { appearancePalette, defaultAppearance } from './appearance'
 import { columnAttrs } from './columnStyle'
 import type { Entity, Entry, Field, SmartButton, Value, Values, View, Workspace } from './model'
@@ -74,7 +74,7 @@ function GroupPick({ label, ids, picked, pick }: { label: string; ids: string[];
 export function WorkspaceTable({ entity, view, workspace, entries, allCount, create, edit, saveInline, saveWidth, runButton, busy, selectedEntryId, selectEntry, tableRef, copyRef, copyJournal, transfer, picked, pick }: {
   entity: Entity; view: View; workspace: Workspace; entries: Entry[]; allCount: number
   create: () => void; edit: (entry: Entry, confirmDelete?: boolean) => void; runButton: (entry: Entry, button: SmartButton) => void; busy: boolean
-  saveInline: (values: Values, entry?: Entry) => Promise<Entry>
+  saveInline: (values: Values, entry?: Entry, unlock?: boolean) => Promise<Entry>
   saveWidth: (fieldId: string, width: number) => void
   selectedEntryId: string | null; selectEntry: (id: string | null) => void
   tableRef: Ref<HTMLTableElement>; copyRef: Ref<(entry: Entry) => void>
@@ -83,7 +83,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
 }) {
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [menu, setMenu] = useState<{ id: string; x: number; top: number; bottom: number } | null>(null)
-  const [inline, setInline] = useState<{ entry?: Entry; values: Values } | null>(null)
+  const [inline, setInline] = useState<{ entry?: Entry; values: Values; unlocked?: boolean } | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -157,6 +157,8 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
 
   function renderInline() {
     if (!inline) return null
+    const savedLock = !!inline.entry && transferLocked(entity, inline.entry.values)
+    const locked = !!inline.entry && transferLocked(entity, inline.values)
     return <tr className="inline-edit-row"><td colSpan={columns.length + 1}>
       <form ref={inlineForm} className="inline-record-form" noValidate onSubmit={async event => {
         event.preventDefault()
@@ -173,22 +175,26 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
         setSaving(true)
         setError('')
         try {
-          const saved = await saveInline(inline.values, inline.entry)
+          const saved = await saveInline(inline.values, inline.entry, inline.unlocked)
           selectEntry(saved.id)
           setInline(null)
         } catch (issue) { setError((issue as Error).message) }
         finally { setSaving(false) }
       }}>
         <ErrorNotice error={error} />
+        {locked && <p className="palette-warning" role="status">{lockHint}</p>}
         <fieldset className="inline-fields" disabled={saving}>
           {entity.definition.fields.filter(field => field.type !== 'duration' && field.type !== 'taskDuration').map(field =>
             <div key={field.id} className="field-label" data-type={field.type} data-invalid={fieldErrors[field.id] ? true : undefined}>
               {field.type !== 'boolean' && <span>{field.name}{field.required && ' *'}{field.type === 'dateTime' && journalZone && <> <ZoneTag id={journalZone.source} main={false} /></>}</span>}
-              <ValueInput field={field} workspace={workspace} value={inline.values[field.id]} unavailable={unavailableHint(entity, field)}
-                onChange={value => {
-                  setFieldErrors(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== field.id)))
-                  setInline(current => current && ({ ...current, values: { ...current.values, [field.id]: value } }))
-                }} />
+              <fieldset className="locked-field" disabled={locked && field.id !== 'transferred'}>
+                <ValueInput field={field} workspace={workspace} value={inline.values[field.id]} unavailable={unavailableHint(entity, field)}
+                  onChange={value => {
+                    setFieldErrors(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== field.id)))
+                    setInline(current => current && ({ ...current, values: { ...current.values, [field.id]: value },
+                      unlocked: current.unlocked || savedLock && field.id === 'transferred' && value === false }))
+                  }} />
+              </fieldset>
               {fieldErrors[field.id] && <span role="alert" className="field-error">{fieldErrors[field.id]}</span>}
             </div>)}
         </fieldset>
