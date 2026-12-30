@@ -78,6 +78,17 @@ public sealed class WorklogMcpTests : IAsyncLifetime
         await Insert("own", """{"text":"опис","task":"t1","start":"2026-12-22T09:00","end":"2026-12-22T10:00"}""");
         await Rewrite("own", 1);
         Assert.True(await Flag("own", "generated"));
+        await using var db = Db();
+        var item = Assert.Single(await db.RecordHistory.ToListAsync());
+        Assert.Equal(("own", "mcp"), (item.RecordId, item.Source));
+        Assert.Equal(["text", "generated"], WorkspaceJson.Read<FieldChange[]>(item.Changes).Select(change => change.FieldId));
+    }
+
+    [Fact]
+    public async Task Outdated_database_is_reported_before_writing()
+    {
+        await using (var db = Db()) await db.GetService<IMigrator>().MigrateAsync("20261224150405_DropPluTransfers");
+        Assert.Contains("Відкрийте застосунок", (await Assert.ThrowsAsync<McpException>(() => Append("09:00", "10:00"))).Message);
     }
 
     [Theory]

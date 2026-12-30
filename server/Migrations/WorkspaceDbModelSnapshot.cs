@@ -50,6 +50,34 @@ namespace ItaWorkHours.Migrations
                     b.ToTable("Preferences");
                 });
 
+            modelBuilder.Entity("ItaWorkHours.RecordHistoryRow", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Changes")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RecordId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecordId");
+
+                    b.ToTable("RecordHistory");
+                });
+
             modelBuilder.Entity("ItaWorkHours.RecordRow", b =>
                 {
                     b.Property<string>("Id")
@@ -75,6 +103,15 @@ namespace ItaWorkHours.Migrations
                     b.HasIndex("EntityId");
 
                     b.ToTable("Records");
+                });
+
+            modelBuilder.Entity("ItaWorkHours.RecordHistoryRow", b =>
+                {
+                    b.HasOne("ItaWorkHours.RecordRow", null)
+                        .WithMany()
+                        .HasForeignKey("RecordId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ItaWorkHours.RecordRow", b =>

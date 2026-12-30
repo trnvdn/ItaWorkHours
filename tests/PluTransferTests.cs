@@ -46,6 +46,7 @@ public sealed class PluTransferTests : IAsyncLifetime
         Assert.Equal("""{"Record":{"date":"2026-12-22","time_from":"09:00","time_to":"10:00","kpld":1001,"description":"PREFIXперший\r\nдругий  ","placeWork":"Д"}}""",
             JsonSerializer.Serialize(JsonDocument.Parse(sent), new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }).Replace(Prefix, "PREFIX"));
         Assert.True(await Transferred("a"));
+        await using (var db = Db()) Assert.Equal("plu", Assert.Single(await db.RecordHistory.ToListAsync()).Source);
         Assert.Contains("Уже позначено", (await Plan("a")).Rows[0].Reason);
         Assert.Equal(PluTransferState.NotSent, (await Transfer("a", force: true)).State);
         Assert.Single(ita.Adds);

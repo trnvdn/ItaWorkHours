@@ -68,6 +68,44 @@ public sealed class WorkspaceApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await http.DeleteAsync($"entities/tasks/records/{task}?version=1&mode=replace&replacementId={other}")).StatusCode);
     }
 
+    [Fact]
+    public async Task History_keeps_only_changes_of_the_record()
+    {
+        var id = Id(await Create("journal", Sent.Replace("true", "false")));
+        Assert.Empty(await History(id));
+
+        await Put(id, 1, Sent.Replace("true", "false"));
+        Assert.Empty(await History(id));
+
+        await Put(id, 2, """{"text":"інший","task":"TASK","start":"2026-12-22T09:00"}""");
+        await Put(id, 3, """{"text":"інший","task":"TASK","start":"2026-12-22T09:00","transferred":true}""");
+        var items = await History(id);
+        Assert.Equal(["""{"fieldId":"transferred","before":false,"after":true}"""], Changes(items[0]));
+        Assert.Equal(["""{"fieldId":"text","before":"опис","after":"інший"}""", """{"fieldId":"end","before":"2026-12-22T10:00","after":null}"""], Changes(items[1]));
+        Assert.All(items, item => Assert.Equal("app", item.GetProperty("source").GetString()));
+        Assert.InRange(items[0].GetProperty("changedAt").GetDateTimeOffset(), DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"entities/tasks/records/{id}/history")).StatusCode);
+
+        // Відхилена зміна в історію не потрапляє, а видалений запис забирає історію із собою.
+        await Put(id, 4, Sent);
+        Assert.Equal(2, (await History(id)).Length);
+        await Put(id, 4, Sent.Replace("true", "false"));
+        Assert.Equal(HttpStatusCode.NoContent, (await http.DeleteAsync($"entities/journal/records/{id}?version=5")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"entities/journal/records/{id}/history")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Reassigning_records_of_deleted_task_is_in_history()
+    {
+        var other = Id(await Create("tasks", """{"title":"Інша"}"""));
+        var id = Id(await Create("journal", Sent.Replace("true", "false")));
+        await http.DeleteAsync($"entities/tasks/records/{task}?version=1&mode=replace&replacementId={other}");
+        Assert.Equal([$$"""{"fieldId":"task","before":"{{task}}","after":"{{other}}"}"""], Changes(Assert.Single(await History(id))));
+    }
+
+    private async Task<JsonElement[]> History(string id) => (await http.GetFromJsonAsync<JsonElement[]>($"entities/journal/records/{id}/history"))!;
+    private static string[] Changes(JsonElement item) => item.GetProperty("changes").EnumerateArray()
+        .Select(change => JsonSerializer.Serialize(change, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })).ToArray();
     private static string Id(JsonElement record) => record.GetProperty("id").GetString()!;
     private JsonElement Values(string json) => JsonDocument.Parse(json.Replace("TASK", task)).RootElement;
 

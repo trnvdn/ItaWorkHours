@@ -99,6 +99,7 @@ internal static class WorkspaceApi
             SaveRecord(entityId, id, input, db, false));
         api.MapDelete("/entities/{entityId}/records/{id}", DeleteRecord);
         api.MapGet("/entities/{entityId}/records/{id}/references", RecordReferences);
+        api.MapGet("/entities/{entityId}/records/{id}/history", RecordHistory);
     }
 
     private static async Task<IResult> SaveEntity(string id, EntityInput input, WorkspaceDb db, bool create)
@@ -186,6 +187,14 @@ internal static class WorkspaceApi
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         return Results.Ok(row.ToDto());
+    }
+
+    private static async Task<IResult> RecordHistory(string entityId, string id, WorkspaceDb db)
+    {
+        if (!await db.Records.AnyAsync(x => x.Id == id && x.EntityId == entityId)) return Results.NotFound();
+        var rows = await db.RecordHistory.AsNoTracking().Where(x => x.RecordId == id).OrderByDescending(x => x.Id).ToListAsync();
+        return Results.Ok(rows.Select(x => new { x.Id, ChangedAt = DateTime.SpecifyKind(x.ChangedAt, DateTimeKind.Utc), x.Source,
+            Changes = WorkspaceJson.Read<FieldChange[]>(x.Changes) }));
     }
 
     private static async Task<IResult> RecordReferences(string entityId, string id, WorkspaceDb db)
