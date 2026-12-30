@@ -53,6 +53,7 @@ export type Entry = { id: string; entityId: string; version: number; createdAt: 
 export const preferenceLabels = {
   search: 'Пошук у таблиці', totals: 'Підсумки та тривалість', buttons: 'Розумні кнопки',
   shortcuts: 'Клавіатурні скорочення', collapseGroups: 'Згортання груп', duplicate: 'Дублювання записів',
+  mcpEditGenerated: 'Дозволити MCP змінювати записи, внесені через MCP',
 } as const
 export type Preferences = Record<keyof typeof preferenceLabels, boolean> & {
   use12HourClock: boolean; appearance?: Appearance | null; shortcutBindings?: ShortcutBindings | null

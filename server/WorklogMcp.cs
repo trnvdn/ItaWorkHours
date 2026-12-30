@@ -81,13 +81,13 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
     }
 
     [McpServerTool(Name = "append_worklog", Destructive = false, Idempotent = true)]
-    [Description("Append up to 100 approved journal entries atomically. Each values object uses schema field IDs, a task record ID, and local start/end strings YYYY-MM-DDTHH:mm. Exact retries return existing IDs; overlapping entries are rejected. Does not edit existing records.")]
+    [Description("Append up to 100 approved journal entries atomically. Each values object uses schema field IDs, a task record ID, and local start/end strings YYYY-MM-DDTHH:mm. Exact retries return existing IDs; overlapping entries are rejected. The app marks every entry as written through MCP. Does not edit existing records.")]
     public async Task<string> Append(Dictionary<string, JsonElement>[] entries, JournalMapping? mapping = null,
         CancellationToken cancellationToken = default)
         => await Write(entries, [], mapping ?? new(), null, null, cancellationToken);
 
     [McpServerTool(Name = "replace_worklog", Destructive = true)]
-    [Description("Atomically apply approved journal replacements and additions. Each replacement supplies the original ID, version and a values patch. The task is preserved, the new interval must be inside the original, and protected entries cannot be replaced. Never deletes records.")]
+    [Description("Atomically apply approved journal replacements and additions. Each replacement supplies the original ID, version and a values patch. The task is preserved and the new interval must be inside the original. Entries transferred to ITA cannot be replaced; entries written through MCP can be replaced only if the user allows it in the app settings. The app marks every replaced or added entry as written through MCP. Never deletes records.")]
     public async Task<string> Replace(WorklogReplacement[] replacements, Dictionary<string, JsonElement>[] entries,
         JournalMapping? mapping = null, string? transferredField = null, string? generatedField = null,
         CancellationToken cancellationToken = default)
@@ -116,10 +116,12 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
         var result = new List<object>();
         var pending = new List<(WorklogReplacement Request, Dictionary<string, JsonElement> Values,
             (DateTime Start, DateTime End) Span)>();
+        generatedField = ResolveFlag(definition, generatedField, "generated");
+        var editGenerated = false;
         if (replacements!.Length > 0)
         {
+            editGenerated = WorkspaceJson.Read<WorkspacePreferences>((await db.Preferences.AsNoTracking().SingleAsync(cancellationToken)).Settings).McpEditGenerated;
             transferredField = ResolveFlag(definition, transferredField, "transferred");
-            generatedField = ResolveFlag(definition, generatedField, "generated");
             Check(transferredField is not null && transferredField != generatedField,
                 "Для заміни потрібне однозначне поле ознаки перенесення в ITA.");
             Check(replacements.Select(item => item.Id).Distinct().Count() == replacements.Length,
@@ -132,10 +134,12 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
             var oldValues = original!.Values;
             Check(!WorkspaceRules.Blank(oldValues.GetValueOrDefault(mapping.TaskField)),
                 "Запис для заміни має бути пов’язаний із задачею.");
+            bool Marked(string? field) => field is not null && oldValues.GetValueOrDefault(field).ValueKind == JsonValueKind.True;
+            Check(!Marked(transferredField) && !Marked("transferred"),
+                "Запис передано в ITA, тому змінити його не можна. Спершу користувач має зняти позначку «Передано в ITA» і зберегти запис у застосунку.");
+            Check(editGenerated || !Marked(generatedField) && !Marked("generated"),
+                "Запис внесено через MCP, а змінювати такі записи не дозволено. Користувач може ввімкнути «Дозволити MCP змінювати записи, внесені через MCP» у налаштуваннях застосунку.");
             var protectedFields = new[] { transferredField, generatedField, "transferred", "generated" };
-            Check(!protectedFields.OfType<string>().Any(field =>
-                oldValues.GetValueOrDefault(field).ValueKind == JsonValueKind.True),
-                "Переданий в ITA або згенерований запис захищено.");
             Check(!protectedFields.OfType<string>().Any(request.Values.ContainsKey) &&
                 !request.Values.ContainsKey(mapping.TaskField),
                 "Зміна задачі й захисних ознак під час заміни заборонена.");
@@ -161,10 +165,12 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
         }
         foreach (var input in entries!)
         {
-            var values = Validate(definition, input, records);
+            var marked = new Dictionary<string, JsonElement>(input);
+            if (generatedField is not null) marked[generatedField] = WorkspaceJson.Element(true);
+            var values = Validate(definition, marked, records);
             Check(values.ContainsKey(mapping.TaskField), "Вкажіть пов’язану задачу для кожного запису.");
             var span = Span(values, mapping);
-            var exact = occupied.Find(item => item.span == span && SameValues(values, item.row.Values));
+            var exact = occupied.Find(item => item.span == span && SameValues(values, item.row.Values, generatedField));
             if (exact.row is not null)
             {
                 result.Add(new { exact.row.Id, Created = false });
@@ -234,8 +240,9 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
     private static bool Overlaps((DateTime Start, DateTime End) a, (DateTime Start, DateTime End) b) =>
         a.Start < b.End && b.Start < a.End;
 
-    private static bool SameValues(Dictionary<string, JsonElement> left, Dictionary<string, JsonElement> right) =>
-        left.Count == right.Count && left.All(pair => right.TryGetValue(pair.Key, out var value) && JsonElement.DeepEquals(pair.Value, value));
+    private static bool SameValues(Dictionary<string, JsonElement> left, Dictionary<string, JsonElement> right, string? ignored) =>
+        left.Keys.Union(right.Keys).Where(key => key != ignored).All(key =>
+            left.TryGetValue(key, out var a) && right.TryGetValue(key, out var b) && JsonElement.DeepEquals(a, b));
 
     private static void Check(bool condition, string message)
     {

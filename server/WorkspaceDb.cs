@@ -61,7 +61,7 @@ public record WorkspacePreferences(bool Search = true, bool Totals = true, bool 
     AppearancePreference? Appearance = null, Dictionary<string, string[]>? ShortcutBindings = null,
     bool CompactWidth = false, Dictionary<string, Dictionary<string, int>>? ColumnWidths = null,
     string DurationFormat = "words", string SidebarMode = "open", string DateInputCheck = "block",
-    string DateInputCorrection = "reject", bool DateInputAutoAdvance = true, string[]? NonWorkingDays = null);
+    string DateInputCorrection = "reject", bool DateInputAutoAdvance = true, string[]? NonWorkingDays = null, bool McpEditGenerated = false);
 public record TableLayoutInput(bool? CompactWidth, string? ViewKey, string? FieldId, int? Width);
 public record AppearancePreference(string Theme, string CustomBase, Dictionary<string, string>? Colors,
     string? Font = null, string? MonoFont = null, Dictionary<string, int>? Sizes = null);
