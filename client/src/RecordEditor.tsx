@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, FileText, Search, Send, Trash2 } from 'lucide-react'
+import { Check, Copy, FileText, History, Search, Send, Trash2 } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { ErrorNotice, Modal, ValueInput, ZoneTag } from './components'
 import { itaPrefix, pluPrefix, pluTime, pluZone } from './plu'
 import type { ItaTask, JournalText } from './plu'
 import { PluTaskPicker } from './PluTaskPicker'
+import { RecordHistory } from './RecordHistory'
 import { RelationSelect } from './RelationSelect'
 import { displayValue, durationText, entryTitle, getValue, isBlank, lockHint, request, transferLocked, unavailableHint } from './model'
 import { applyDuration, formatDateInput, parseDuration, wallTime } from './timeInput'
@@ -44,6 +45,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
   const durationFormat = workspace.preferences.durationFormat
   const tasks = createTask && workspace.entities.find(entity => entity.id === 'tasks')
   const [copyStatus, setCopyStatus] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
   const cardCopyField = copyFieldFor(draft.entity, 'card')
 
   function copyTargetsFor(field: Field) {
@@ -148,7 +150,8 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
   return <><Modal title={title ?? (draft.entry ? 'Редагування запису' : 'Створення запису')} close={() => { if (!busy) close() }}>
     <form onSubmit={event => { event.preventDefault(); if (!confirmDelete) void run(() => save(values, unlocked)) }}>
       <div className="modal-body editor-stack">
-        <div className="muted">{draft.entity.definition.name}</div>
+        <div className="record-heading"><span className="muted">{draft.entity.definition.name}</span>
+          {draft.entry && <button className="button ghost small" type="button" onClick={() => setHistoryOpen(true)}><History size={14} /> Історія змін</button>}</div>
         <ErrorNotice error={error} />
         {lookupNotice && <p className="muted" role="status">{lookupNotice}</p>}
         {locked && <p className="palette-warning" role="status">{lockHint}</p>}
@@ -203,6 +206,7 @@ export function RecordEditor({ draft, workspace, close, save, remove, duplicate,
       </footer>
     </form>
   </Modal>
+  {historyOpen && draft.entry && <RecordHistory entry={draft.entry} workspace={workspace} close={() => setHistoryOpen(false)} />}
   {related && createTask && <RecordEditor draft={related.draft} workspace={workspace} title="Створення задачі"
     close={() => setRelated(null)} save={async taskValues => {
       const task = await createTask(related.draft.entity, taskValues)

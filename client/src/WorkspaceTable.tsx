@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, Pencil, Plus, SearchX, Send, Trash2, Zap } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ExternalLink, History, Pencil, Plus, SearchX, Send, Trash2, Zap } from 'lucide-react'
 import { copyFieldFor, copyText } from './clipboard'
 import { EntityIcon, ErrorNotice, ValueInput, ZoneTag } from './components'
+import { RecordHistory } from './RecordHistory'
 import { displayValue, durationText, entryTitle, entryValue, getValue, isBlank, lockHint, transferLocked, unavailableHint } from './model'
 import { appearancePalette, defaultAppearance } from './appearance'
 import { columnAttrs } from './columnStyle'
@@ -84,6 +85,8 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [menu, setMenu] = useState<{ id: string; x: number; top: number; bottom: number } | null>(null)
   const [inline, setInline] = useState<{ entry?: Entry; values: Values; unlocked?: boolean } | null>(null)
+  const [historyId, setHistoryId] = useState<string | null>(null)
+  const historyEntry = workspace.records.find(entry => entry.id === historyId)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -247,6 +250,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
               setMenu(null); void copy(entry.values.description, 'Опис задачі скопійовано')
             }}><Copy size={14} /> Копіювати опис задачі</button>}
             {copyField && <button onClick={() => { setMenu(null); copyConfigured(entry) }}><Copy size={14} /> Копіювати: {copyField.name}</button>}
+            <button onClick={() => { setMenu(null); setHistoryId(entry.id) }}><History size={14} /> Історія змін</button>
             {transfer && <button onClick={() => { setMenu(null); transfer(entry.id) }}><Send size={14} /> Перенести в ITA</button>}
             {actions.map(button => <button key={button.id} disabled={busy} onClick={() => { setMenu(null); runButton(entry, button) }}>
               <Zap size={14} /> {button.name}</button>)}
@@ -311,6 +315,7 @@ export function WorkspaceTable({ entity, view, workspace, entries, allCount, cre
         })}
       </table>
     </div>
+    {historyEntry && <RecordHistory entry={historyEntry} workspace={workspace} close={() => setHistoryId(null)} />}
     <span className="sr-only" role="status">{clipboardStatus}</span>
     {!entries.length && <div className="empty-state">
       <div className="empty-icon">{allCount ? <SearchX size={25} /> : <EntityIcon name={entity.definition.icon} size={26} />}</div>

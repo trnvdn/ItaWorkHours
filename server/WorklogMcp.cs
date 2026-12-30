@@ -105,6 +105,9 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
             replacements.All(entry => entry?.Values is not null && !string.IsNullOrWhiteSpace(entry.Id)),
             "Передайте від 1 до 100 операцій.");
         await using var db = await database.CreateDbContextAsync(cancellationToken);
+        db.ChangeSource = "mcp";
+        Check(!(await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any(),
+            "Базу створено старішою версією. Відкрийте застосунок ITA WorkHours один раз, щоб він її оновив.");
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
         var definition = await LoadJournal(db, mapping, cancellationToken);
         var records = (await db.Records.AsNoTracking().ToListAsync(cancellationToken))

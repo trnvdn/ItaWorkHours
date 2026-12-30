@@ -269,6 +269,14 @@ td[data-align=right] .relation-list { justify-content: flex-end; }
 .field-error { color: var(--color-danger); font-weight: 400; }
 .field-label[data-invalid] :is(input, select, textarea) { border-color: var(--color-danger); }
 .input-with-button { display: flex; align-items: stretch; gap: var(--space-xs); }
+.record-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); }
+.history-item { display: grid; gap: var(--space-xs); padding-bottom: var(--space-sm); border-bottom: 1px solid var(--color-rule); font-size: var(--text-sm); }
+.history-item h3 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); font-size: var(--text-sm); }
+.history-item dl { display: grid; gap: var(--space-xs); margin: 0; }
+.history-item dt { color: var(--color-muted); font-size: var(--text-xs); font-weight: 600; }
+.history-item dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.history-item del { color: var(--color-muted); }
+.history-item ins { color: var(--color-success); text-decoration: none; }
 .record-fields, .locked-field { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
 .locked-field:disabled :is(input, textarea, select, button) { color: var(--color-muted); background: var(--color-control); cursor: not-allowed; }
 .time-format { margin: 0; padding: 0 0 var(--space-sm); border: 0; border-bottom: 1px solid var(--color-rule); min-inline-size: 0; }

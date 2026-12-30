@@ -8,6 +8,10 @@ public sealed class WorkspaceDb(DbContextOptions<WorkspaceDb> options) : DbConte
     public DbSet<EntityRow> Entities => Set<EntityRow>();
     public DbSet<RecordRow> Records => Set<RecordRow>();
     public DbSet<PreferencesRow> Preferences => Set<PreferencesRow>();
+    public DbSet<RecordHistoryRow> RecordHistory => Set<RecordHistoryRow>();
+
+    /// <summary>Хто змінює записи: app, mcp або plu. Потрапляє в історію змін.</summary>
+    public string ChangeSource { get; set; } = "app";
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -15,6 +19,23 @@ public sealed class WorkspaceDb(DbContextOptions<WorkspaceDb> options) : DbConte
         model.Entity<RecordRow>().Property(x => x.Version).IsConcurrencyToken();
         model.Entity<RecordRow>().HasOne<EntityRow>().WithMany().HasForeignKey(x => x.EntityId)
             .OnDelete(DeleteBehavior.Restrict);
+        model.Entity<RecordHistoryRow>().HasOne<RecordRow>().WithMany().HasForeignKey(x => x.RecordId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+
+    // Історія пишеться тут, щоб її не оминув жоден спосіб змінити запис. Додавання й видалення не рахуються.
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        foreach (var entry in ChangeTracker.Entries<RecordRow>().Where(x => x.State == EntityState.Modified).ToArray())
+        {
+            var before = WorkspaceJson.Read<Dictionary<string, JsonElement>>(entry.Property(x => x.Values).OriginalValue);
+            var after = WorkspaceJson.Read<Dictionary<string, JsonElement>>(entry.Entity.Values);
+            var changes = WorkspaceRules.ChangedFields(before, after).Select(field => new FieldChange(field,
+                before.TryGetValue(field, out var old) ? old : null, after.TryGetValue(field, out var value) ? value : null)).ToArray();
+            if (changes.Length > 0)
+                RecordHistory.Add(new() { RecordId = entry.Entity.Id, ChangedAt = DateTime.UtcNow, Source = ChangeSource, Changes = WorkspaceJson.Write(changes) });
+        }
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 }
 
@@ -32,6 +53,15 @@ public sealed class RecordRow
     public string Values { get; set; } = "";
     public int Version { get; set; } = 1;
     public DateTime CreatedAt { get; set; }
+}
+
+public sealed class RecordHistoryRow
+{
+    public long Id { get; set; }
+    public string RecordId { get; set; } = "";
+    public DateTime ChangedAt { get; set; }
+    public string Source { get; set; } = "";
+    public string Changes { get; set; } = "";
 }
 
 public sealed class PreferencesRow
@@ -68,6 +98,7 @@ public record AppearancePreference(string Theme, string CustomBase, Dictionary<s
 public record ClockPreference(bool Use12HourClock);
 public record EntityDto(string Id, int Version, EntityDefinition Definition);
 public record RecordDto(string Id, string EntityId, int Version, DateTime CreatedAt, Dictionary<string, JsonElement> Values);
+public record FieldChange(string FieldId, JsonElement? Before, JsonElement? After);
 public record EntityInput(int? Version, EntityDefinition Definition);
 /// <summary>Unlock: користувач у формі зняв «Передано в ITA», змінив запис і поставив позначку знову.</summary>
 public record RecordInput(int? Version, Dictionary<string, JsonElement> Values, bool Unlock = false);

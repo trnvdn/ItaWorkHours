@@ -290,6 +290,7 @@ internal sealed partial class PluTransfers(WorkspaceDb db, PluClient plu, ItaCli
         values["transferred"] = WorkspaceJson.Element(true);
         record.Values = WorkspaceJson.Write(values);
         record.Version++;
+        db.ChangeSource = "plu";
         try { await db.SaveChangesAsync(); }
         catch (DbUpdateException) { return false; }
         WorkspaceChanges.Notify(db);
