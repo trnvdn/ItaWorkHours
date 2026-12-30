@@ -289,6 +289,21 @@ internal static class WorkspaceRules
         (value.Value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.Value.GetString())) ||
         (value.Value.ValueKind == JsonValueKind.Array && value.Value.GetArrayLength() == 0);
 
+    /// <summary>Запис журналу з позначкою «Передано в ITA» не можна змінити чи видалити, доки її не знято.</summary>
+    public static bool Transferred(string entityId, Dictionary<string, JsonElement> values) =>
+        entityId == "journal" && values.GetValueOrDefault("transferred").ValueKind == JsonValueKind.True;
+
+    /// <summary>Поля з різними значеннями. Відсутнє, порожнє й знятий прапорець означають те саме.</summary>
+    public static IEnumerable<string> ChangedFields(Dictionary<string, JsonElement> before, Dictionary<string, JsonElement> after)
+    {
+        return before.Keys.Union(after.Keys).Where(key =>
+        {
+            var (old, value) = (before.GetValueOrDefault(key), after.GetValueOrDefault(key));
+            return Empty(old) ? !Empty(value) : Empty(value) || !JsonElement.DeepEquals(old, value);
+        });
+        static bool Empty(JsonElement value) => Blank(value) || value.ValueKind == JsonValueKind.False;
+    }
+
     private static bool ValidValue(FieldDefinition field, JsonElement value, IReadOnlyDictionary<string, RecordDto> records)
     {
         var isText = value.ValueKind == JsonValueKind.String;

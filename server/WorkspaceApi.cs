@@ -172,6 +172,9 @@ internal static class WorkspaceApi
             input.Values ?? throw new WorkspaceException("Вкажіть значення полів."), records);
         Require(values.Values.Any(value => value.ValueKind != System.Text.Json.JsonValueKind.False),
             "Не можна зберегти порожній запис. Заповніть хоча б одне поле.");
+        if (row?.ToDto().Values is { } stored && Transferred(entityId, stored) && Transferred(entityId, values) && !input.Unlock)
+            Require(!ChangedFields(stored, values).Any(),
+                "Запис передано в ITA, тому змінити його не можна. Спершу зніміть у ньому «Передано в ITA».", 409);
 
         if (row is null)
         {
@@ -204,6 +207,8 @@ internal static class WorkspaceApi
         if (row?.EntityId != entityId) return Results.NotFound();
         CheckVersion(row.Version, version);
         Require(mode is null or "cascade" or "replace", "Невідомий режим видалення.");
+        Require(!Transferred(entityId, row.ToDto().Values),
+            "Запис передано в ITA, тому видалити його не можна. Спершу зніміть у ньому «Передано в ITA» і збережіть.", 409);
 
         var definitions = (await db.Entities.AsNoTracking().ToListAsync()).ToDictionary(x => x.Id, x => x.ToDto().Definition);
         var rows = await db.Records.ToDictionaryAsync(x => x.Id);
@@ -230,6 +235,9 @@ internal static class WorkspaceApi
             Require(records.TryGetValue(replacementId!, out var replacement) && replacement.EntityId == entityId,
                 "Запис для заміни має належати тій самій сутності.");
         }
+
+        var locked = removed.Select(x => records[x]).Concat(mode == "replace" ? direct : []).Count(x => Transferred(x.EntityId, x.Values));
+        Require(locked == 0, $"Видалення заблоковано: серед пов’язаних записів уже передано в ITA — {locked}. Спершу зніміть у них «Передано в ITA».", 409);
 
         foreach (var removedId in removed) records.Remove(removedId);
         foreach (var record in mode == "replace" ? direct : [])

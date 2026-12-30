@@ -69,7 +69,8 @@ public record ClockPreference(bool Use12HourClock);
 public record EntityDto(string Id, int Version, EntityDefinition Definition);
 public record RecordDto(string Id, string EntityId, int Version, DateTime CreatedAt, Dictionary<string, JsonElement> Values);
 public record EntityInput(int? Version, EntityDefinition Definition);
-public record RecordInput(int? Version, Dictionary<string, JsonElement> Values);
+/// <summary>Unlock: користувач у формі зняв «Передано в ITA», змінив запис і поставив позначку знову.</summary>
+public record RecordInput(int? Version, Dictionary<string, JsonElement> Values, bool Unlock = false);
 
 internal static class WorkspaceJson
 {
