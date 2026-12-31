@@ -85,10 +85,32 @@ public sealed class WorklogMcpTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Outdated_database_is_reported_before_writing()
+    public async Task Outdated_database_is_updated_before_writing()
     {
         await using (var db = Db()) await db.GetService<IMigrator>().MigrateAsync("20261224150405_DropPluTransfers");
-        Assert.Contains("Відкрийте застосунок", (await Assert.ThrowsAsync<McpException>(() => Append("09:00", "10:00"))).Message);
+        var id = await Append("09:00", "10:00");
+        await Allow();
+        await Rewrite(id, 1);
+        await using var updated = Db();
+        Assert.Empty(await updated.Database.GetPendingMigrationsAsync());
+        Assert.Single(await updated.RecordHistory.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Foreign_database_is_left_untouched()
+    {
+        var other = file + ".other";
+        await using (var connection = new SqliteConnection("Data Source=" + other))
+        {
+            await connection.OpenAsync();
+            await using var command = new SqliteCommand("CREATE TABLE Mine (Id INTEGER)", connection);
+            await command.ExecuteNonQueryAsync();
+        }
+        WorkspaceDb Foreign() => new(new DbContextOptionsBuilder<WorkspaceDb>().UseSqlite("Data Source=" + other).Options);
+        tools = new(new Factory(Foreign));
+        Assert.Contains("Це не база", (await Assert.ThrowsAsync<McpException>(() => Append("09:00", "10:00"))).Message);
+        await using var db = Foreign();
+        Assert.Equal(["Mine"], await db.Database.SqlQuery<string>($"SELECT name AS \"Value\" FROM sqlite_master WHERE type = 'table'").ToListAsync());
     }
 
     [Theory]

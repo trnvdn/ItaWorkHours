@@ -106,8 +106,12 @@ public sealed class WorklogTools(IDbContextFactory<WorkspaceDb> database)
             "Передайте від 1 до 100 операцій.");
         await using var db = await database.CreateDbContextAsync(cancellationToken);
         db.ChangeSource = "mcp";
-        Check(!(await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any(),
-            "Базу створено старішою версією. Відкрийте застосунок ITA WorkHours один раз, щоб він її оновив.");
+        // Після оновлення EXE конектор може запуститися раніше за застосунок. Чужий файл без наших міграцій не чіпаємо.
+        if ((await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any())
+        {
+            Check((await db.Database.GetAppliedMigrationsAsync(cancellationToken)).Any(), "Це не база ITA WorkHours. Перевірте шлях до неї в налаштуваннях конектора.");
+            await db.Database.MigrateAsync(cancellationToken);
+        }
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
         var definition = await LoadJournal(db, mapping, cancellationToken);
         var records = (await db.Records.AsNoTracking().ToListAsync(cancellationToken))
