@@ -101,6 +101,13 @@ internal static class DesktopUpdate
         }
     }
 
+    // Попередню версію не видалити одразу, якщо з неї ще працює MCP-конектор. Прибираємо її під час наступних запусків.
+    internal static void CleanBackups(string executable)
+    {
+        foreach (var backup in Directory.GetFiles(Path.GetDirectoryName(executable)!, Path.GetFileName(executable) + ".update-*.bak"))
+            TryDelete(backup);
+    }
+
     internal static void CleanHelper(string path)
     {
         var folder = Path.GetDirectoryName(path);

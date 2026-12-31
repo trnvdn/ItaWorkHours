@@ -61,6 +61,7 @@ internal static class Program
                 return;
             }
             desktopInstance = instance;
+            DesktopUpdate.CleanBackups(Environment.ProcessPath!);
             if (string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))
                 throw new WebView2RuntimeNotFoundException();
             var assets = new EmbeddedFileProvider(typeof(Program).Assembly, typeof(Program).Namespace + ".wwwroot");
