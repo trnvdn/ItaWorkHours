@@ -1,5 +1,15 @@
 # Зміни ITA WorkHours
 
+## [0.6.0](https://github.com/trnvdn/ItaWorkHours/compare/v0.5.0...v0.6.0) (2026-12-31)
+
+
+### Нові можливості
+
+* блокувати записи, передані в ITA ([5ca432e](https://github.com/trnvdn/ItaWorkHours/commit/5ca432e2246011247922f0cdd8bbb5907e8de488))
+* оновлювати базу під час запису через MCP ([0b06b4b](https://github.com/trnvdn/ItaWorkHours/commit/0b06b4b6c935eaacf0d02619c58f95f16ea1f08b))
+* позначати всі записи з MCP і за дозволом змінювати їх через MCP ([4aa8eeb](https://github.com/trnvdn/ItaWorkHours/commit/4aa8eebce1d93946a484a07319317cab8b90887d))
+* показувати історію змін запису ([f83695c](https://github.com/trnvdn/ItaWorkHours/commit/f83695c9cf93baadc0fe8a4d75dbd4fd34d37d8d))
+
 ## [0.5.0](https://github.com/trnvdn/ItaWorkHours/compare/v0.4.0...v0.5.0) (2026-12-24)
 
 
